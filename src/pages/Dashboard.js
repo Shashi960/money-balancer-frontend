@@ -38,26 +38,19 @@ import {
   formatDateDisplay,
   formatINR,
   getNoSpendDays,
-  markNoSpendDay,
+  syncNoSpendDaysFromServer,
+  markNoSpendDaySynced,
   parseBankSmsBatch,
   getLocalPendingSms,
   addLocalPendingSms,
   removeLocalPendingSms,
+  getAllCategories,
+  fetchAndSyncCustomCategories,
+  getCategoryMeta,
 } from "@/lib/financeUtils";
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
 const API = `${BACKEND_URL}/api`;
-
-const EXPENSE_CATEGORIES = [
-  "Food",
-  "Travel",
-  "Shopping",
-  "Bills",
-  "Entertainment",
-  "Healthcare",
-  "Education",
-  "Other",
-];
 
 const COLORS = [
   "#667eea",
@@ -78,20 +71,25 @@ export default function Dashboard() {
   const [pendingSms, setPendingSms] = useState(getLocalPendingSms());
   const [showSmsScanner, setShowSmsScanner] = useState(false);
   const [smsInputText, setSmsInputText] = useState("");
+  const [allCategories, setAllCategories] = useState(getAllCategories());
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     fetchData();
+    fetchAndSyncCustomCategories(API).then(setAllCategories).catch(() => {});
     const handleNoSpendChange = () => setNoSpendDays(getNoSpendDays());
+    const handleCatChange = () => setAllCategories(getAllCategories());
     const handleSmsChange = () => setPendingSms((prev) => {
       const serverItems = prev.filter((i) => i.source !== "local");
       return [...getLocalPendingSms(), ...serverItems];
     });
     window.addEventListener("mb-nospend-updated", handleNoSpendChange);
     window.addEventListener("mb-sms-updated", handleSmsChange);
+    window.addEventListener("mb-categories-updated", handleCatChange);
     return () => {
       window.removeEventListener("mb-nospend-updated", handleNoSpendChange);
       window.removeEventListener("mb-sms-updated", handleSmsChange);
+      window.removeEventListener("mb-categories-updated", handleCatChange);
     };
   }, []);
 
@@ -99,11 +97,15 @@ export default function Dashboard() {
     try {
       const from35DaysAgo = getPastDateStr(35);
       const todayStr = getLocalToday();
-      const [summaryRes, expensesRes, smsRes] = await Promise.all([
+      const [summaryRes, expensesRes, smsRes, syncedNoSpend] = await Promise.all([
         axios.get(`${API}/summary`),
         axios.get(`${API}/expenses?from_date=${from35DaysAgo}&to_date=${todayStr}`),
         axios.get(`${API}/pending-sms`).catch(() => ({ data: [] })),
+        syncNoSpendDaysFromServer(API),
       ]);
+      if (Array.isArray(syncedNoSpend)) {
+        setNoSpendDays(syncedNoSpend);
+      }
       setSummary(summaryRes.data);
       setExpenses(Array.isArray(expensesRes.data) ? expensesRes.data : []);
       const serverSms = Array.isArray(smsRes.data) ? smsRes.data : [];
@@ -243,9 +245,9 @@ export default function Dashboard() {
     return (todayEntry && todayEntry.count > 0) || noSpendDays.includes(todayStr);
   }, [last7Days, todayStr, noSpendDays]);
 
-  const handleMarkNoSpend = (dateStr) => {
-    markNoSpendDay(dateStr);
-    setNoSpendDays(getNoSpendDays());
+  const handleMarkNoSpend = async (dateStr) => {
+    const updated = await markNoSpendDaySynced(API, dateStr);
+    setNoSpendDays(updated);
     toast.success(`Marked ${formatShortDate(dateStr)} as a ₹0 spend day!`);
   };
 
@@ -503,9 +505,9 @@ export default function Dashboard() {
                         fontSize: "0.85rem",
                       }}
                     >
-                      {EXPENSE_CATEGORIES.map((c) => (
-                        <option key={c} value={c}>
-                          {c}
+                      {allCategories.map((c) => (
+                        <option key={c.id || c.name} value={c.name}>
+                          {c.emoji || "🏷️"} {c.name}
                         </option>
                       ))}
                     </select>
@@ -881,7 +883,7 @@ export default function Dashboard() {
                     {categoryData.map((entry, index) => (
                       <Cell
                         key={`cell-${index}`}
-                        fill={COLORS[index % COLORS.length]}
+                        fill={getCategoryMeta(entry.name)?.color || COLORS[index % COLORS.length]}
                       />
                     ))}
                   </Pie>
@@ -904,6 +906,8 @@ export default function Dashboard() {
                     summary.total_month > 0
                       ? ((item.value / summary.total_month) * 100).toFixed(1)
                       : 0;
+                  const meta = getCategoryMeta(item.name);
+                  const dotColor = meta?.color || COLORS[idx % COLORS.length];
                   return (
                     <div
                       key={item.name}
@@ -926,15 +930,15 @@ export default function Dashboard() {
                             width: "10px",
                             height: "10px",
                             borderRadius: "50%",
-                            background: COLORS[idx % COLORS.length],
+                            background: dotColor,
                             display: "inline-block",
                           }}
                         />
-                        <span style={{ fontWeight: 600, color: "#334155" }}>
-                          {item.name}
+                        <span style={{ fontWeight: 600, color: "var(--mb-text, #334155)" }}>
+                          {meta?.emoji ? `${meta.emoji} ` : ""}{item.name}
                         </span>
                       </div>
-                      <span style={{ color: "#475569", fontWeight: 600 }}>
+                      <span style={{ color: "var(--mb-muted, #475569)", fontWeight: 600 }}>
                         ₹{formatINR(item.value)} ({pct}%)
                       </span>
                     </div>
@@ -977,16 +981,16 @@ export default function Dashboard() {
                   alignItems: "center",
                   padding: "0.65rem 0.85rem",
                   borderRadius: "12px",
-                  background: "#f8fafc",
-                  border: "1px solid #f1f5f9",
+                  background: "var(--mb-subtle-bg, #f8fafc)",
+                  border: "1px solid var(--mb-border, #f1f5f9)",
                 }}
               >
                 <div>
-                  <div style={{ fontWeight: 600, color: "#1e293b" }}>
+                  <div style={{ fontWeight: 600, color: "var(--mb-text, #1e293b)" }}>
                     {exp.title}
                   </div>
-                  <div style={{ fontSize: "0.78rem", color: "#64748b" }}>
-                    {exp.category} • {formatDateDisplay(exp.date)}
+                  <div style={{ fontSize: "0.78rem", color: "var(--mb-muted, #64748b)" }}>
+                    {getCategoryMeta(exp.category).emoji} {exp.category} • {formatDateDisplay(exp.date)}
                   </div>
                 </div>
                 <div style={{ fontWeight: 700, color: "#667eea" }}>

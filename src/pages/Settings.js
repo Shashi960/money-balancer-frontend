@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import axios from "axios";
 import { useNavigate } from "react-router-dom";
+import { useTheme } from "next-themes";
 import { toast } from "sonner";
 import {
   Save,
@@ -12,6 +13,11 @@ import {
   Copy,
   Sparkles,
   KeyRound,
+  Moon,
+  Sun,
+  Tag,
+  Plus,
+  Trash2,
 } from "lucide-react";
 import {
   getReminderSettings,
@@ -20,6 +26,10 @@ import {
   triggerExpenseNotification,
   parseBankSmsBatch,
   addLocalPendingSms,
+  getAllCategories,
+  fetchAndSyncCustomCategories,
+  createCustomCategorySynced,
+  deleteCustomCategorySynced,
 } from "@/lib/financeUtils";
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
@@ -27,6 +37,8 @@ const API = `${BACKEND_URL}/api`;
 
 export default function Settings() {
   const navigate = useNavigate();
+  const { theme, setTheme } = useTheme();
+  const isDark = theme === "dark";
   const [formData, setFormData] = useState({
     weekly_limit: "",
     monthly_limit: "",
@@ -57,8 +69,19 @@ export default function Settings() {
   });
   const [savingsCodeLoading, setSavingsCodeLoading] = useState(false);
 
+  // Custom Categories State
+  const [categories, setCategories] = useState(getAllCategories());
+  const [newCatName, setNewCatName] = useState("");
+  const [newCatEmoji, setNewCatEmoji] = useState("🏷️");
+  const [newCatColor, setNewCatColor] = useState("#667eea");
+  const [catSubmitting, setCatSubmitting] = useState(false);
+
   useEffect(() => {
     fetchLimit();
+    fetchAndSyncCustomCategories(API).then(setCategories).catch(() => {});
+    const onCatUpdated = () => setCategories(getAllCategories());
+    window.addEventListener("mb-categories-updated", onCatUpdated);
+    return () => window.removeEventListener("mb-categories-updated", onCatUpdated);
   }, []);
 
   const fetchLimit = async () => {
@@ -242,6 +265,39 @@ export default function Settings() {
     }
   };
 
+  const handleAddCategory = async (e) => {
+    e.preventDefault();
+    if (!newCatName.trim()) {
+      toast.error("Please enter a category name");
+      return;
+    }
+    setCatSubmitting(true);
+    try {
+      const { created, all } = await createCustomCategorySynced(API, {
+        name: newCatName,
+        emoji: newCatEmoji,
+        color: newCatColor,
+      });
+      setCategories(all);
+      setNewCatName("");
+      setNewCatEmoji("🏷️");
+      toast.success(`Added category "${created.emoji} ${created.name}"!`);
+    } catch (error) {
+      toast.error(error.message || "Failed to add category");
+    } finally {
+      setCatSubmitting(false);
+    }
+  };
+
+  const handleDeleteCategory = async (cat) => {
+    if (!window.confirm(`Remove custom category "${cat.name}"? Existing expenses will remain unchanged.`)) {
+      return;
+    }
+    const updated = await deleteCustomCategorySynced(API, cat.id);
+    setCategories(updated);
+    toast.success(`Removed "${cat.name}"`);
+  };
+
   if (loading) {
     return (
       <div className="page-container">
@@ -255,8 +311,209 @@ export default function Settings() {
       <div className="page-header">
         <h1 className="page-title">Settings</h1>
         <p className="page-subtitle">
-          Configure daily reminders, automatic SMS debit detection, limits, and security
+          Configure appearance, custom categories, daily reminders, SMS reader, limits, and security
         </p>
+      </div>
+
+      {/* Appearance & Dark Mode Card */}
+      <div className="card" style={{ maxWidth: "600px", margin: "0 auto 2rem auto" }}>
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: "1rem",
+          }}
+        >
+          <div>
+            <h3
+              className="card-title"
+              style={{
+                marginBottom: "0.25rem",
+                fontSize: "1rem",
+                display: "flex",
+                alignItems: "center",
+                gap: "0.5rem",
+              }}
+            >
+              {isDark ? (
+                <Moon size={20} style={{ color: "#a5b4fc" }} />
+              ) : (
+                <Sun size={20} style={{ color: "#f59e0b" }} />
+              )}
+              Appearance & Dark Mode
+            </h3>
+            <p className="card-subtitle" style={{ fontSize: "0.85rem" }}>
+              Switch between crisp Light Mode and eye-friendly Dark Mode
+            </p>
+          </div>
+
+          <div
+            style={{
+              display: "inline-flex",
+              background: "var(--mb-subtle-bg, #f1f5f9)",
+              border: "1px solid var(--mb-border, #e2e8f0)",
+              padding: "0.25rem",
+              borderRadius: "12px",
+              gap: "0.25rem",
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => setTheme("light")}
+              className={`chip-btn ${!isDark ? "active" : ""}`}
+              style={{ border: "none", padding: "0.45rem 0.9rem" }}
+              data-testid="theme-light-btn"
+            >
+              <Sun size={15} />
+              <span>Light</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setTheme("dark")}
+              className={`chip-btn ${isDark ? "active" : ""}`}
+              style={{ border: "none", padding: "0.45rem 0.9rem" }}
+              data-testid="theme-dark-btn"
+            >
+              <Moon size={15} />
+              <span>Dark</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Custom Expense Categories Card */}
+      <div className="card" style={{ maxWidth: "600px", margin: "0 auto 2rem auto" }}>
+        <h3
+          className="card-title"
+          style={{
+            marginBottom: "0.4rem",
+            fontSize: "1rem",
+            display: "flex",
+            alignItems: "center",
+            gap: "0.5rem",
+          }}
+        >
+          <Tag size={20} style={{ color: "#667eea" }} />
+          Custom Expense Categories
+        </h3>
+        <p className="card-subtitle" style={{ fontSize: "0.85rem", marginBottom: "1.1rem" }}>
+          Add your own categories with emojis (e.g. Gym, Rent, Pets, Investments) to use across Expenses and Analytics.
+        </p>
+
+        <form onSubmit={handleAddCategory} style={{ marginBottom: "1.25rem" }}>
+          <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center" }}>
+            <input
+              type="text"
+              className="form-input"
+              value={newCatEmoji}
+              onChange={(e) => setNewCatEmoji(e.target.value)}
+              maxLength={4}
+              style={{ width: "62px", textAlign: "center", fontSize: "1.15rem", padding: "0.55rem" }}
+              title="Category Emoji"
+              data-testid="custom-cat-emoji-input"
+            />
+            <input
+              type="text"
+              className="form-input"
+              placeholder="Category name (e.g. Subscriptions)"
+              value={newCatName}
+              onChange={(e) => setNewCatName(e.target.value)}
+              maxLength={30}
+              style={{ flex: "1 1 180px", padding: "0.6rem 0.85rem" }}
+              data-testid="custom-cat-name-input"
+            />
+            <input
+              type="color"
+              value={newCatColor}
+              onChange={(e) => setNewCatColor(e.target.value)}
+              title="Category badge color"
+              style={{
+                width: "42px",
+                height: "42px",
+                padding: "2px",
+                borderRadius: "10px",
+                border: "1px solid var(--mb-border, #e2e8f0)",
+                background: "transparent",
+                cursor: "pointer",
+              }}
+            />
+            <button
+              type="submit"
+              className="btn btn-primary"
+              disabled={catSubmitting}
+              style={{ padding: "0.6rem 1rem" }}
+              data-testid="add-custom-cat-btn"
+            >
+              <Plus size={16} />
+              <span>Add</span>
+            </button>
+          </div>
+          <div className="chip-row" style={{ marginTop: "0.6rem" }}>
+            {[
+              { emoji: "🏋️", name: "Fitness", color: "#10b981" },
+              { emoji: "🏠", name: "Rent", color: "#8b5cf6" },
+              { emoji: "☕", name: "Snacks", color: "#f59e0b" },
+              { emoji: "🎁", name: "Gifts", color: "#ec4899" },
+              { emoji: "📈", name: "Investments", color: "#06b6d4" },
+            ].map((p) => (
+              <button
+                key={p.name}
+                type="button"
+                className="chip-btn"
+                style={{ fontSize: "0.75rem", padding: "0.2rem 0.55rem" }}
+                onClick={() => {
+                  setNewCatEmoji(p.emoji);
+                  setNewCatName(p.name);
+                  setNewCatColor(p.color);
+                }}
+              >
+                {p.emoji} {p.name}
+              </button>
+            ))}
+          </div>
+        </form>
+
+        <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem" }}>
+          {categories.map((cat) => (
+            <div
+              key={cat.id}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "0.4rem",
+                padding: "0.35rem 0.7rem",
+                borderRadius: "999px",
+                background: "var(--mb-subtle-bg, #f8fafc)",
+                border: `1.5px solid ${cat.color || "#667eea"}40`,
+                fontSize: "0.82rem",
+                fontWeight: 600,
+                color: "var(--mb-text, #1e293b)",
+              }}
+            >
+              <span>{cat.emoji || "🏷️"}</span>
+              <span>{cat.name}</span>
+              {!cat.isDefault && (
+                <button
+                  type="button"
+                  onClick={() => handleDeleteCategory(cat)}
+                  style={{
+                    background: "none",
+                    border: "none",
+                    color: "#ef4444",
+                    cursor: "pointer",
+                    display: "inline-flex",
+                    padding: "0 2px",
+                  }}
+                  title={`Delete ${cat.name}`}
+                >
+                  <Trash2 size={13} />
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
       </div>
 
       {/* Daily Expense Reminder Card */}

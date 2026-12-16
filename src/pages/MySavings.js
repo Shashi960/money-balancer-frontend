@@ -17,6 +17,8 @@ import {
   ArrowDownLeft,
   ShieldCheck,
   Calendar,
+  Edit,
+  Target,
 } from "lucide-react";
 import {
   Dialog,
@@ -87,17 +89,43 @@ export default function MySavings() {
   const [totalAdded, setTotalAdded] = useState(0);
   const [totalDeducted, setTotalDeducted] = useState(0);
   const [transactions, setTransactions] = useState([]);
+  const [goals, setGoals] = useState([]);
 
   // Add / Deduct Transaction Form State
   const [txType, setTxType] = useState("add"); // "add" | "deduct"
   const [amountInput, setAmountInput] = useState("");
   const [dateInput, setDateInput] = useState(getLocalToday());
   const [notesInput, setNotesInput] = useState("");
+  const [selectedGoalId, setSelectedGoalId] = useState("");
   const [txSubmitting, setTxSubmitting] = useState(false);
+
+  // Edit Savings Entry Modal State
+  const [openEditTxDialog, setOpenEditTxDialog] = useState(false);
+  const [editingTx, setEditingTx] = useState(null);
+  const [editTxData, setEditTxData] = useState({
+    tx_type: "add",
+    amount: "",
+    date: getLocalToday(),
+    notes: "",
+    goal_id: "",
+  });
+  const [editTxSubmitting, setEditTxSubmitting] = useState(false);
+
+  // Savings Goal Modal State
+  const [openGoalDialog, setOpenGoalDialog] = useState(false);
+  const [editingGoal, setEditingGoal] = useState(null);
+  const [goalFormData, setGoalFormData] = useState({
+    name: "",
+    target_amount: "",
+    emoji: "🎯",
+    notes: "",
+  });
+  const [goalSubmitting, setGoalSubmitting] = useState(false);
 
   // Ledger Search & Filter
   const [searchQuery, setSearchQuery] = useState("");
-  const [typeFilter, setTypeFilter] = useState("all"); // "all" | "add" | "deduct"
+  const [typeFilter, setTypeFilter] = useState("all");
+  const [goalFilter, setGoalFilter] = useState("all"); // "all" | "add" | "deduct"
 
   useEffect(() => {
     checkSavingsStatus();
@@ -126,6 +154,7 @@ export default function MySavings() {
     setTotalAdded(Number(data?.total_added) || 0);
     setTotalDeducted(Number(data?.total_deducted) || 0);
     setTransactions(Array.isArray(data?.transactions) ? data.transactions : []);
+    setGoals(Array.isArray(data?.goals) ? data.goals : []);
   };
 
   const handleSetupFirstCode = async (e) => {
@@ -233,6 +262,7 @@ export default function MySavings() {
     setUnlocked(false);
     setActiveSecretCode("");
     setTransactions([]);
+    setGoals([]);
     setBalance(0);
     setTotalAdded(0);
     setTotalDeducted(0);
@@ -311,6 +341,7 @@ export default function MySavings() {
         amount: parsedAmount,
         date: dateInput,
         notes: notesInput.trim(),
+        goal_id: selectedGoalId || null,
       });
       applySummaryData(res.data);
       toast.success(
@@ -345,6 +376,131 @@ export default function MySavings() {
     }
   };
 
+  // Edit Existing Savings Entry
+  const openEditTxModal = (tx) => {
+    setEditingTx(tx);
+    setEditTxData({
+      tx_type: tx.tx_type || "add",
+      amount: String(tx.amount || ""),
+      date: tx.date || getLocalToday(),
+      notes: tx.notes || "",
+      goal_id: tx.goal_id || "",
+    });
+    setOpenEditTxDialog(true);
+  };
+
+  const handleEditTxSubmit = async (e) => {
+    e.preventDefault();
+    if (!editingTx) return;
+    const calc = evaluateMathExpression(String(editTxData.amount || "").trim());
+    const finalAmt = calc !== null ? calc : parseFloat(editTxData.amount);
+    if (!finalAmt || isNaN(finalAmt) || finalAmt <= 0) {
+      toast.error("Please enter a valid amount greater than 0");
+      return;
+    }
+    if (!editTxData.date) {
+      toast.error("Please select a date");
+      return;
+    }
+
+    setEditTxSubmitting(true);
+    try {
+      const res = await axios.patch(`${API}/savings/transactions/${editingTx.id}`, {
+        secret_code: activeSecretCode,
+        tx_type: editTxData.tx_type,
+        amount: finalAmt,
+        date: editTxData.date,
+        notes: editTxData.notes.trim(),
+        goal_id: editTxData.goal_id || null,
+      });
+      applySummaryData(res.data);
+      setOpenEditTxDialog(false);
+      setEditingTx(null);
+      toast.success("Savings entry updated!");
+    } catch (error) {
+      console.error("Error updating savings entry:", error);
+      toast.error(getErrorMessage(error, "Failed to update savings entry"));
+    } finally {
+      setEditTxSubmitting(false);
+    }
+  };
+
+  // Savings Goal Bucket Handlers
+  const openCreateGoalModal = () => {
+    setEditingGoal(null);
+    setGoalFormData({ name: "", target_amount: "", emoji: "🎯", notes: "" });
+    setOpenGoalDialog(true);
+  };
+
+  const openEditGoalModal = (goal) => {
+    setEditingGoal(goal);
+    setGoalFormData({
+      name: goal.name || "",
+      target_amount: String(goal.target_amount || ""),
+      emoji: goal.emoji || "🎯",
+      notes: goal.notes || "",
+    });
+    setOpenGoalDialog(true);
+  };
+
+  const handleGoalSubmit = async (e) => {
+    e.preventDefault();
+    const cleanName = goalFormData.name.trim();
+    const targetAmt = parseFloat(goalFormData.target_amount);
+    if (!cleanName || !targetAmt || isNaN(targetAmt) || targetAmt <= 0) {
+      toast.error("Please enter a goal name and valid target amount");
+      return;
+    }
+
+    setGoalSubmitting(true);
+    try {
+      let res;
+      if (editingGoal) {
+        res = await axios.patch(`${API}/savings/goals/${editingGoal.id}`, {
+          secret_code: activeSecretCode,
+          name: cleanName,
+          target_amount: targetAmt,
+          emoji: goalFormData.emoji || "🎯",
+          notes: goalFormData.notes.trim(),
+        });
+        toast.success("Savings goal updated!");
+      } else {
+        res = await axios.post(`${API}/savings/goals`, {
+          secret_code: activeSecretCode,
+          name: cleanName,
+          target_amount: targetAmt,
+          emoji: goalFormData.emoji || "🎯",
+          notes: goalFormData.notes.trim(),
+        });
+        toast.success(`Goal "${cleanName}" created!`);
+      }
+      applySummaryData(res.data);
+      setOpenGoalDialog(false);
+    } catch (error) {
+      console.error("Error saving goal:", error);
+      toast.error(getErrorMessage(error, "Failed to save goal"));
+    } finally {
+      setGoalSubmitting(false);
+    }
+  };
+
+  const handleDeleteGoal = async (goal) => {
+    if (!window.confirm(`Delete goal "${goal.name}"? Your money entries will still be preserved.`)) {
+      return;
+    }
+    try {
+      const res = await axios.delete(`${API}/savings/goals/${goal.id}`, {
+        headers: { "X-Savings-Code": activeSecretCode },
+      });
+      applySummaryData(res.data);
+      if (selectedGoalId === goal.id) setSelectedGoalId("");
+      if (goalFilter === goal.id) setGoalFilter("all");
+      toast.success("Goal removed");
+    } catch (error) {
+      toast.error(getErrorMessage(error, "Failed to delete goal"));
+    }
+  };
+
   const applyQuickChip = (val) => {
     if (txType === "add") {
       const next = Math.round((parsedAmount + val) * 100) / 100;
@@ -357,17 +513,22 @@ export default function MySavings() {
   const filteredTransactions = useMemo(() => {
     return transactions.filter((tx) => {
       if (typeFilter !== "all" && tx.tx_type !== typeFilter) return false;
+      if (goalFilter !== "all") {
+        if (goalFilter === "unallocated" && tx.goal_id) return false;
+        if (goalFilter !== "unallocated" && tx.goal_id !== goalFilter) return false;
+      }
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
         return (
           (tx.notes || "").toLowerCase().includes(q) ||
+          (tx.goal_name || "").toLowerCase().includes(q) ||
           (tx.date || "").toLowerCase().includes(q) ||
           String(tx.amount || "").includes(q)
         );
       }
       return true;
     });
-  }, [transactions, typeFilter, searchQuery]);
+  }, [transactions, typeFilter, goalFilter, searchQuery]);
 
   if (statusLoading) {
     return (
@@ -883,6 +1044,370 @@ export default function MySavings() {
         </div>
       </div>
 
+      {/* Edit Savings Entry Dialog */}
+      <Dialog
+        open={openEditTxDialog}
+        onOpenChange={(open) => {
+          setOpenEditTxDialog(open);
+          if (!open) setEditingTx(null);
+        }}
+      >
+        <DialogContent style={{ maxWidth: "460px" }}>
+          <DialogHeader>
+            <DialogTitle style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+              <Edit size={20} style={{ color: "#667eea" }} />
+              <span>Edit Savings Entry</span>
+            </DialogTitle>
+            <DialogDescription>
+              Update amount, type, date, goal bucket, or note. Balances recalculate automatically.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleEditTxSubmit}>
+            <div className="form-group">
+              <label className="form-label">Type *</label>
+              <select
+                className="form-select"
+                value={editTxData.tx_type}
+                onChange={(e) => setEditTxData({ ...editTxData, tx_type: e.target.value })}
+                data-testid="edit-savings-type"
+              >
+                <option value="add">+ Add to Savings</option>
+                <option value="deduct">- Deduct from Savings</option>
+              </select>
+            </div>
+            <div className="form-group">
+              <label className="form-label">Amount (₹) *</label>
+              <input
+                type="text"
+                inputMode="decimal"
+                className="form-input"
+                value={editTxData.amount}
+                onChange={(e) => setEditTxData({ ...editTxData, amount: e.target.value })}
+                required
+                data-testid="edit-savings-amount"
+              />
+            </div>
+            <div className="form-group">
+              <label className="form-label">Date *</label>
+              <input
+                type="date"
+                className="form-input"
+                value={editTxData.date}
+                onChange={(e) => setEditTxData({ ...editTxData, date: e.target.value })}
+                required
+                data-testid="edit-savings-date"
+              />
+            </div>
+            {goals.length > 0 && (
+              <div className="form-group">
+                <label className="form-label">Savings Goal Bucket (Optional)</label>
+                <select
+                  className="form-select"
+                  value={editTxData.goal_id}
+                  onChange={(e) => setEditTxData({ ...editTxData, goal_id: e.target.value })}
+                >
+                  <option value="">General Savings (No specific goal)</option>
+                  {goals.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.emoji} {g.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+            <div className="form-group">
+              <label className="form-label">Note</label>
+              <input
+                type="text"
+                className="form-input"
+                placeholder="Optional note..."
+                value={editTxData.notes}
+                onChange={(e) => setEditTxData({ ...editTxData, notes: e.target.value })}
+                data-testid="edit-savings-notes"
+              />
+            </div>
+            <Button
+              type="submit"
+              className="btn btn-primary"
+              style={{ width: "100%" }}
+              disabled={editTxSubmitting}
+              data-testid="save-edit-savings-btn"
+            >
+              {editTxSubmitting ? "Saving..." : "Save Changes"}
+            </Button>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Create / Edit Savings Goal Modal */}
+      <Dialog
+        open={openGoalDialog}
+        onOpenChange={(open) => {
+          setOpenGoalDialog(open);
+          if (!open) setEditingGoal(null);
+        }}
+      >
+        <DialogContent style={{ maxWidth: "440px" }}>
+          <DialogHeader>
+            <DialogTitle style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+              <Target size={20} style={{ color: "#667eea" }} />
+              <span>{editingGoal ? "Edit Savings Goal" : "Create Savings Goal"}</span>
+            </DialogTitle>
+            <DialogDescription>
+              Create goal buckets (e.g. Emergency Fund, Gadget Fund) to track target progress.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleGoalSubmit}>
+            <div style={{ display: "grid", gridTemplateColumns: "80px 1fr", gap: "0.75rem" }}>
+              <div className="form-group">
+                <label className="form-label">Icon</label>
+                <input
+                  type="text"
+                  className="form-input"
+                  value={goalFormData.emoji}
+                  onChange={(e) => setGoalFormData({ ...goalFormData, emoji: e.target.value })}
+                  maxLength={4}
+                  style={{ textAlign: "center", fontSize: "1.25rem" }}
+                />
+              </div>
+              <div className="form-group">
+                <label className="form-label">Goal Name *</label>
+                <input
+                  type="text"
+                  className="form-input"
+                  placeholder="e.g. Emergency Fund"
+                  value={goalFormData.name}
+                  onChange={(e) => setGoalFormData({ ...goalFormData, name: e.target.value })}
+                  required
+                  data-testid="goal-name-input"
+                />
+              </div>
+            </div>
+            <div className="chip-row" style={{ marginBottom: "1rem" }}>
+              {[
+                { emoji: "🛡️", name: "Emergency Fund" },
+                { emoji: "💻", name: "Gadget Fund" },
+                { emoji: "✈️", name: "Travel Fund" },
+                { emoji: "🏍️", name: "Vehicle Fund" },
+              ].map((preset) => (
+                <button
+                  key={preset.name}
+                  type="button"
+                  className="chip-btn"
+                  style={{ fontSize: "0.75rem", padding: "0.2rem 0.55rem" }}
+                  onClick={() =>
+                    setGoalFormData((prev) => ({
+                      ...prev,
+                      emoji: preset.emoji,
+                      name: prev.name || preset.name,
+                    }))
+                  }
+                >
+                  {preset.emoji} {preset.name}
+                </button>
+              ))}
+            </div>
+            <div className="form-group">
+              <label className="form-label">Target Amount (₹) *</label>
+              <input
+                type="number"
+                step="0.01"
+                className="form-input"
+                placeholder="e.g. 50000"
+                value={goalFormData.target_amount}
+                onChange={(e) => setGoalFormData({ ...goalFormData, target_amount: e.target.value })}
+                required
+                data-testid="goal-target-input"
+              />
+            </div>
+            <div className="form-group">
+              <label className="form-label">Notes (Optional)</label>
+              <input
+                type="text"
+                className="form-input"
+                placeholder="e.g. 6-month reserve"
+                value={goalFormData.notes}
+                onChange={(e) => setGoalFormData({ ...goalFormData, notes: e.target.value })}
+              />
+            </div>
+            <Button
+              type="submit"
+              className="btn btn-primary"
+              style={{ width: "100%" }}
+              disabled={goalSubmitting}
+              data-testid="goal-submit-btn"
+            >
+              {goalSubmitting ? "Saving..." : editingGoal ? "Save Goal" : "Create Goal"}
+            </Button>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Savings Goal Buckets Section */}
+      <div className="card" style={{ marginBottom: "1.75rem" }}>
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: "0.75rem",
+            marginBottom: goals.length > 0 ? "1.1rem" : "0.5rem",
+          }}
+        >
+          <div>
+            <h3
+              className="card-title"
+              style={{
+                marginBottom: "0.15rem",
+                fontSize: "0.95rem",
+                display: "flex",
+                alignItems: "center",
+                gap: "0.45rem",
+              }}
+            >
+              <Target size={18} style={{ color: "#667eea" }} />
+              <span>Savings Goal Buckets ({goals.length})</span>
+            </h3>
+            <p className="card-subtitle" style={{ fontSize: "0.8rem" }}>
+              Track dedicated targets like Emergency Fund or Gadget Fund
+            </p>
+          </div>
+          <Button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={openCreateGoalModal}
+            style={{ borderColor: "#667eea", color: "#667eea" }}
+            data-testid="add-savings-goal-btn"
+          >
+            <Plus size={15} />
+            <span>New Goal</span>
+          </Button>
+        </div>
+
+        {goals.length === 0 ? (
+          <p className="card-subtitle" style={{ fontSize: "0.85rem", padding: "0.5rem 0" }}>
+            No goal buckets yet. Tap <strong>+ New Goal</strong> to create a savings target.
+          </p>
+        ) : (
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))",
+              gap: "1rem",
+            }}
+          >
+            {goals.map((goal) => {
+              const isSelectedForEntry = selectedGoalId === goal.id;
+              return (
+                <div
+                  key={goal.id}
+                  onClick={() =>
+                    setSelectedGoalId((prev) => (prev === goal.id ? "" : goal.id))
+                  }
+                  style={{
+                    padding: "1rem",
+                    borderRadius: "14px",
+                    border: isSelectedForEntry
+                      ? "2px solid #667eea"
+                      : "1px solid var(--mb-border, #e2e8f0)",
+                    background: isSelectedForEntry
+                      ? "var(--mb-selected-bg, #f5f3ff)"
+                      : "var(--mb-subtle-bg, #f8fafc)",
+                    cursor: "pointer",
+                    transition: "all 0.15s ease",
+                  }}
+                  title="Click to select this goal for your next deposit/withdrawal"
+                >
+                  <div
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "flex-start",
+                      gap: "0.5rem",
+                      marginBottom: "0.5rem",
+                    }}
+                  >
+                    <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", minWidth: 0 }}>
+                      <span style={{ fontSize: "1.35rem" }}>{goal.emoji || "🎯"}</span>
+                      <div style={{ minWidth: 0 }}>
+                        <div
+                          style={{
+                            fontWeight: 700,
+                            fontSize: "0.95rem",
+                            color: "var(--mb-text, #1e293b)",
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
+                            whiteSpace: "nowrap",
+                          }}
+                        >
+                          {goal.name}
+                        </div>
+                        {goal.notes && (
+                          <div style={{ fontSize: "0.75rem", color: "#64748b" }}>
+                            {goal.notes}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                    <div
+                      style={{ display: "flex", gap: "0.25rem", flexShrink: 0 }}
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        style={{ padding: "0.25rem 0.4rem" }}
+                        onClick={() => openEditGoalModal(goal)}
+                        title="Edit Goal"
+                      >
+                        <Edit size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        style={{ padding: "0.25rem 0.4rem", color: "#ef4444" }}
+                        onClick={() => handleDeleteGoal(goal)}
+                        title="Delete Goal"
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      fontSize: "0.82rem",
+                      fontWeight: 600,
+                      marginBottom: "0.35rem",
+                    }}
+                  >
+                    <span style={{ color: "#10b981" }}>₹{formatINR(goal.saved_amount)}</span>
+                    <span style={{ color: "#64748b" }}>
+                      of ₹{formatINR(goal.target_amount)} ({goal.progress_pct}%)
+                    </span>
+                  </div>
+                  <div className="progress-track" style={{ margin: 0 }}>
+                    <div
+                      className="progress-fill"
+                      style={{
+                        width: `${Math.min(100, goal.progress_pct || 0)}%`,
+                        background:
+                          goal.progress_pct >= 100
+                            ? "#10b981"
+                            : "linear-gradient(90deg, #667eea 0%, #764ba2 100%)",
+                      }}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
       {/* Add / Deduct Action Form Card */}
       <div className="card" style={{ marginBottom: "1.75rem" }}>
         <div
@@ -1063,6 +1588,26 @@ export default function MySavings() {
               />
             </div>
 
+            {/* Goal Bucket Field */}
+            {goals.length > 0 && (
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label">Goal Bucket (Optional)</label>
+                <select
+                  className="form-select"
+                  value={selectedGoalId}
+                  onChange={(e) => setSelectedGoalId(e.target.value)}
+                  data-testid="savings-goal-select"
+                >
+                  <option value="">General Savings (No specific goal)</option>
+                  {goals.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.emoji} {g.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             {/* Notes / Reason Field */}
             <div className="form-group" style={{ marginBottom: 0 }}>
               <label className="form-label">Note / Source (Optional)</label>
@@ -1199,6 +1744,22 @@ export default function MySavings() {
               />
             </div>
 
+            {goals.length > 0 && (
+              <select
+                className="form-select"
+                value={goalFilter}
+                onChange={(e) => setGoalFilter(e.target.value)}
+                style={{ width: "auto", minWidth: "145px", padding: "0.45rem 0.65rem", fontSize: "0.82rem" }}
+              >
+                <option value="all">All Goals</option>
+                <option value="unallocated">General Only</option>
+                {goals.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.emoji} {g.name}
+                  </option>
+                ))}
+              </select>
+            )}
             <div className="preset-chips">
               {[
                 { id: "all", label: "All" },
@@ -1257,8 +1818,24 @@ export default function MySavings() {
                             {isAdd ? "+ Added" : "- Deducted"}
                           </span>
                         </td>
-                        <td style={{ color: tx.notes ? "#1e293b" : "#94a3b8" }}>
-                          {tx.notes || "—"}
+                        <td style={{ color: tx.notes ? "var(--mb-text, #1e293b)" : "#94a3b8" }}>
+                          <div>{tx.notes || "—"}</div>
+                          {tx.goal_name && (
+                            <span
+                              style={{
+                                display: "inline-block",
+                                marginTop: "0.2rem",
+                                fontSize: "0.72rem",
+                                fontWeight: 600,
+                                background: "#eef2ff",
+                                color: "#4f46e5",
+                                padding: "1px 7px",
+                                borderRadius: "999px",
+                              }}
+                            >
+                              🎯 {tx.goal_name}
+                            </span>
+                          )}
                         </td>
                         <td
                           style={{
@@ -1268,20 +1845,32 @@ export default function MySavings() {
                         >
                           {isAdd ? "+" : "-"}₹{formatINR(tx.amount)}
                         </td>
-                        <td style={{ fontWeight: 600, color: "#475569" }}>
+                        <td style={{ fontWeight: 600, color: "#64748b" }}>
                           ₹{formatINR(tx.balance_after)}
                         </td>
                         <td>
-                          <button
-                            type="button"
-                            className="btn btn-secondary"
-                            style={{ padding: "0.4rem 0.55rem", color: "#ef4444" }}
-                            onClick={() => handleDeleteTransaction(tx.id)}
-                            title="Delete entry"
-                            data-testid={`delete-savings-${tx.id}`}
-                          >
-                            <Trash2 size={15} />
-                          </button>
+                          <div style={{ display: "flex", gap: "0.35rem" }}>
+                            <button
+                              type="button"
+                              className="btn btn-secondary"
+                              style={{ padding: "0.4rem 0.55rem" }}
+                              onClick={() => openEditTxModal(tx)}
+                              title="Edit entry"
+                              data-testid={`edit-savings-${tx.id}`}
+                            >
+                              <Edit size={15} />
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-secondary"
+                              style={{ padding: "0.4rem 0.55rem", color: "#ef4444" }}
+                              onClick={() => handleDeleteTransaction(tx.id)}
+                              title="Delete entry"
+                              data-testid={`delete-savings-${tx.id}`}
+                            >
+                              <Trash2 size={15} />
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     );
@@ -1328,10 +1917,11 @@ export default function MySavings() {
                       </div>
                       <div style={{ fontSize: "0.75rem", color: "#64748b", marginTop: "0.15rem" }}>
                         Balance: ₹{formatINR(tx.balance_after)}
+                        {tx.goal_name ? ` • 🎯 ${tx.goal_name}` : ""}
                       </div>
                     </div>
 
-                    <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", flexShrink: 0 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: "0.4rem", flexShrink: 0 }}>
                       <span
                         style={{
                           fontWeight: 700,
@@ -1341,6 +1931,15 @@ export default function MySavings() {
                       >
                         {isAdd ? "+" : "-"}₹{formatINR(tx.amount)}
                       </span>
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        style={{ padding: "0.35rem 0.45rem" }}
+                        onClick={() => openEditTxModal(tx)}
+                        title="Edit entry"
+                      >
+                        <Edit size={14} />
+                      </button>
                       <button
                         type="button"
                         className="btn btn-secondary"

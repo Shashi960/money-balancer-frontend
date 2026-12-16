@@ -18,21 +18,12 @@ import {
   formatDateDisplay,
   formatMonthLabel,
   exportExpensesToCSV,
+  getAllCategories,
+  fetchAndSyncCustomCategories,
+  getCategoryMeta,
 } from "@/lib/financeUtils";
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
-
-const CATEGORIES = [
-  "All",
-  "Food",
-  "Travel",
-  "Shopping",
-  "Bills",
-  "Entertainment",
-  "Healthcare",
-  "Education",
-  "Other",
-];
 
 function getPreviousMonthStr() {
   const now = new Date();
@@ -56,6 +47,14 @@ export default function Expenses() {
   const [selectedCategory, setSelectedCategory] = useState("All");
   const [searchQuery, setSearchQuery] = useState("");
   const [sortBy, setSortBy] = useState("date_desc");
+  const [categoryList, setCategoryList] = useState(getAllCategories());
+
+  useEffect(() => {
+    fetchAndSyncCustomCategories(API).then(setCategoryList).catch(() => {});
+    const onCatUpdated = () => setCategoryList(getAllCategories());
+    window.addEventListener("mb-categories-updated", onCatUpdated);
+    return () => window.removeEventListener("mb-categories-updated", onCatUpdated);
+  }, []);
 
   useEffect(() => {
     if (queryMonth) {
@@ -315,14 +314,22 @@ export default function Expenses() {
 
         {/* Category Filter Pills */}
         <div className="preset-chips" style={{ marginTop: "0.25rem" }}>
-          {CATEGORIES.map((cat) => (
+          <button
+            type="button"
+            className={`chip-btn ${selectedCategory === "All" ? "active" : ""}`}
+            onClick={() => setSelectedCategory("All")}
+          >
+            All
+          </button>
+          {categoryList.map((cat) => (
             <button
-              key={cat}
+              key={cat.id || cat.name}
               type="button"
-              className={`chip-btn ${selectedCategory === cat ? "active" : ""}`}
-              onClick={() => setSelectedCategory(cat)}
+              className={`chip-btn ${selectedCategory === cat.name ? "active" : ""}`}
+              onClick={() => setSelectedCategory(cat.name)}
             >
-              {cat}
+              <span>{cat.emoji || "🏷️"}</span>
+              <span>{cat.name}</span>
             </button>
           ))}
         </div>
@@ -427,11 +434,11 @@ export default function Expenses() {
                             borderRadius: "12px",
                             fontSize: "0.8rem",
                             fontWeight: 600,
-                            background: "#f0f4ff",
-                            color: "#667eea",
+                            background: `${getCategoryMeta(expense.category).color}1a`,
+                            color: getCategoryMeta(expense.category).color,
                           }}
                         >
-                          {expense.category}
+                          {getCategoryMeta(expense.category).emoji} {expense.category}
                         </span>
                       </td>
                       <td>{formatDateDisplay(expense.date)}</td>
@@ -466,17 +473,17 @@ export default function Expenses() {
               {filteredExpenses.map((expense) => (
                 <div key={expense.id} className="mobile-expense-item">
                   <div style={{ minWidth: 0, flex: 1 }}>
-                    <div
-                      style={{
-                        fontWeight: 600,
-                        color: "#1e293b",
-                        fontSize: "0.95rem",
-                        marginBottom: "0.25rem",
-                        wordBreak: "break-word",
-                      }}
-                    >
-                      {expense.title}
-                    </div>
+                      <div
+                        style={{
+                          fontWeight: 600,
+                          color: "var(--mb-text, #1e293b)",
+                          fontSize: "0.95rem",
+                          marginBottom: "0.25rem",
+                          wordBreak: "break-word",
+                        }}
+                      >
+                        {expense.title}
+                      </div>
                     <div
                       style={{
                         display: "flex",
@@ -491,12 +498,12 @@ export default function Expenses() {
                         style={{
                           padding: "0.15rem 0.55rem",
                           borderRadius: "999px",
-                          background: "#eef2ff",
-                          color: "#4f46e5",
+                          background: `${getCategoryMeta(expense.category).color}1a`,
+                          color: getCategoryMeta(expense.category).color,
                           fontWeight: 600,
                         }}
                       >
-                        {expense.category}
+                        {getCategoryMeta(expense.category).emoji} {expense.category}
                       </span>
                       <span>{formatDateDisplay(expense.date)}</span>
                     </div>

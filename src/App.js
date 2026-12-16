@@ -18,6 +18,7 @@ import MySavings from "@/pages/MySavings";
 import Settings from "@/pages/Settings";
 import Login from "@/pages/Login";
 import ErrorBoundary from "@/components/ErrorBoundary";
+import { ThemeProvider, useTheme } from "next-themes";
 import { Toaster } from "@/components/ui/sonner";
 import { toast } from "sonner";
 import {
@@ -29,11 +30,13 @@ import {
   PiggyBank,
   Settings as SettingsIcon,
   LogOut,
+  Moon,
+  Sun,
 } from "lucide-react";
 import {
   getLocalToday,
   getReminderSettings,
-  getNoSpendDays,
+  syncNoSpendDaysFromServer,
   getLastNotifiedDate,
   setLastNotifiedDate,
   triggerExpenseNotification,
@@ -54,6 +57,9 @@ const navItems = [
 function Navigation({ onLogout }) {
   const location = useLocation();
   const navigate = useNavigate();
+  const { theme, setTheme } = useTheme();
+  const isDark = theme === "dark";
+  const toggleTheme = () => setTheme(isDark ? "light" : "dark");
 
   // Background check for daily reminder time
   useEffect(() => {
@@ -65,7 +71,7 @@ function Navigation({ onLogout }) {
         const today = getLocalToday();
         if (getLastNotifiedDate() === today) return;
 
-        const noSpend = getNoSpendDays();
+        const noSpend = await syncNoSpendDaysFromServer(API);
         if (noSpend.includes(today)) return;
 
         const now = new Date();
@@ -141,23 +147,41 @@ function Navigation({ onLogout }) {
               </Link>
             );
           })}
-          <button
-            onClick={onLogout}
-            className="nav-link"
-            style={{
-              marginTop: "auto",
-              background: "none",
-              border: "none",
-              width: "100%",
-              textAlign: "left",
-              cursor: "pointer",
-              padding: "0.875rem 1rem",
-            }}
-            data-testid="nav-logout"
-          >
-            <LogOut size={20} />
-            <span>Logout</span>
-          </button>
+          <div style={{ marginTop: "auto", display: "flex", flexDirection: "column", gap: "0.35rem" }}>
+            <button
+              type="button"
+              onClick={toggleTheme}
+              className="nav-link"
+              style={{
+                background: "none",
+                border: "none",
+                width: "100%",
+                textAlign: "left",
+                cursor: "pointer",
+                padding: "0.75rem 1rem",
+              }}
+              data-testid="nav-theme-toggle"
+            >
+              {isDark ? <Sun size={20} style={{ color: "#fbbf24" }} /> : <Moon size={20} />}
+              <span>{isDark ? "Light Mode" : "Dark Mode"}</span>
+            </button>
+            <button
+              onClick={onLogout}
+              className="nav-link"
+              style={{
+                background: "none",
+                border: "none",
+                width: "100%",
+                textAlign: "left",
+                cursor: "pointer",
+                padding: "0.75rem 1rem",
+              }}
+              data-testid="nav-logout"
+            >
+              <LogOut size={20} />
+              <span>Logout</span>
+            </button>
+          </div>
         </div>
       </nav>
 
@@ -167,7 +191,17 @@ function Navigation({ onLogout }) {
           <Wallet size={24} style={{ color: "#667eea" }} />
           <span className="mobile-header-title">Money Balancer</span>
         </Link>
-        <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: "0.45rem" }}>
+          <button
+            type="button"
+            onClick={toggleTheme}
+            className="btn btn-secondary"
+            style={{ padding: "0.4rem 0.55rem" }}
+            title={isDark ? "Switch to Light Mode" : "Switch to Dark Mode"}
+            data-testid="mobile-theme-toggle"
+          >
+            {isDark ? <Sun size={16} style={{ color: "#fbbf24" }} /> : <Moon size={16} />}
+          </button>
           <button
             onClick={() => navigate("/add-expense")}
             className="btn btn-primary"
@@ -217,33 +251,35 @@ function App() {
 
   if (!token) {
     return (
-      <>
+      <ThemeProvider attribute="class" defaultTheme="light" enableSystem={false} storageKey="mb_theme">
         <Login onLogin={setToken} />
         <Toaster />
-      </>
+      </ThemeProvider>
     );
   }
 
   return (
-    <div className="App">
-      <BrowserRouter>
-        <Navigation onLogout={handleLogout} />
-        <main className="main-content">
-          <ErrorBoundary>
-            <Routes>
-              <Route path="/" element={<Dashboard />} />
-              <Route path="/add-expense" element={<AddExpense />} />
-              <Route path="/monthly" element={<MonthlyReport />} />
-              <Route path="/expenses" element={<Expenses />} />
-              <Route path="/debts" element={<Debts />} />
-              <Route path="/savings" element={<MySavings />} />
-              <Route path="/settings" element={<Settings />} />
-            </Routes>
-          </ErrorBoundary>
-        </main>
-      </BrowserRouter>
-      <Toaster />
-    </div>
+    <ThemeProvider attribute="class" defaultTheme="light" enableSystem={false} storageKey="mb_theme">
+      <div className="App">
+        <BrowserRouter>
+          <Navigation onLogout={handleLogout} />
+          <main className="main-content">
+            <ErrorBoundary>
+              <Routes>
+                <Route path="/" element={<Dashboard />} />
+                <Route path="/add-expense" element={<AddExpense />} />
+                <Route path="/monthly" element={<MonthlyReport />} />
+                <Route path="/expenses" element={<Expenses />} />
+                <Route path="/debts" element={<Debts />} />
+                <Route path="/savings" element={<MySavings />} />
+                <Route path="/settings" element={<Settings />} />
+              </Routes>
+            </ErrorBoundary>
+          </main>
+        </BrowserRouter>
+        <Toaster />
+      </div>
+    </ThemeProvider>
   );
 }
 

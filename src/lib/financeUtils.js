@@ -1,4 +1,5 @@
 // src/lib/financeUtils.js
+import axios from "axios";
 
 export function getLocalToday() {
   const now = new Date();
@@ -197,6 +198,117 @@ export function unmarkNoSpendDay(dateStr) {
   localStorage.setItem(NO_SPEND_KEY, JSON.stringify(updated));
   window.dispatchEvent(new Event("mb-nospend-updated"));
   return updated;
+}
+
+export async function syncNoSpendDaysFromServer(apiBase) {
+  const localDays = getNoSpendDays();
+  try {
+    const res = await axios.get(`${apiBase}/no-spend-days`);
+    const serverDays = Array.isArray(res.data) ? res.data : [];
+
+    // Push any local-only days up to the server so nothing created offline is lost
+    const serverSet = new Set(serverDays);
+    const localOnly = localDays.filter((d) => d && !serverSet.has(d));
+    let merged = [...serverDays];
+
+    for (const d of localOnly) {
+      try {
+        const postRes = await axios.post(`${apiBase}/no-spend-days`, { date: d });
+        if (Array.isArray(postRes.data)) {
+          merged = postRes.data;
+        }
+      } catch {
+        // Ignore single-day push failure
+      }
+    }
+
+    const cleanMerged = Array.from(new Set(merged)).sort().slice(-60);
+    localStorage.setItem(NO_SPEND_KEY, JSON.stringify(cleanMerged));
+    window.dispatchEvent(new Event("mb-nospend-updated"));
+    return cleanMerged;
+  } catch {
+    return localDays;
+  }
+}
+
+export async function markNoSpendDaySynced(apiBase, dateStr) {
+  const updatedLocal = markNoSpendDay(dateStr);
+  try {
+    const res = await axios.post(`${apiBase}/no-spend-days`, { date: dateStr });
+    if (Array.isArray(res.data)) {
+      localStorage.setItem(NO_SPEND_KEY, JSON.stringify(res.data));
+      window.dispatchEvent(new Event("mb-nospend-updated"));
+      return res.data;
+    }
+  } catch {
+    // Offline fallback already saved in localStorage
+  }
+  return updatedLocal;
+}
+
+export async function unmarkNoSpendDaySynced(apiBase, dateStr) {
+  const updatedLocal = unmarkNoSpendDay(dateStr);
+  try {
+    const res = await axios.delete(`${apiBase}/no-spend-days/${dateStr}`);
+    if (Array.isArray(res.data)) {
+      localStorage.setItem(NO_SPEND_KEY, JSON.stringify(res.data));
+      window.dispatchEvent(new Event("mb-nospend-updated"));
+      return res.data;
+    }
+  } catch {
+    // Offline fallback already saved in localStorage
+  }
+  return updatedLocal;
+}
+
+export async function syncLocalDebtLedgersToServer(apiBase, debts) {
+  if (!Array.isArray(debts)) return;
+  for (const d of debts) {
+    const debtId = d.id || d._id;
+    if (!debtId) continue;
+    const key = `debt_payments_${debtId}`;
+    let localPayments = [];
+    try {
+      const raw = localStorage.getItem(key);
+      localPayments = raw ? JSON.parse(raw) : [];
+    } catch {
+      localPayments = [];
+    }
+    if (!Array.isArray(localPayments) || localPayments.length === 0) continue;
+
+    const serverPayments = Array.isArray(d.payments) ? d.payments : [];
+    if (serverPayments.length > 0) {
+      // Server already has authoritative payment ledger; clear stale local copy
+      localStorage.removeItem(key);
+      continue;
+    }
+
+    // Migrate local-only ledger up to server via PATCH without double-deducting amount
+    try {
+      const totalPaid = localPayments.reduce((s, p) => s + (Number(p.amount) || 0), 0);
+      const origAmt =
+        d.original_amount !== undefined && d.original_amount !== null
+          ? Number(d.original_amount)
+          : Math.round((Number(d.amount || 0) + totalPaid) * 100) / 100;
+
+      const res = await axios.patch(`${apiBase}/debts/${debtId}`, {
+        payments: localPayments.map((p) => ({
+          id: p.id,
+          amount: Number(p.amount) || 0,
+          date: p.date || getLocalToday(),
+          notes: p.notes || "",
+        })),
+        original_amount: origAmt,
+        status: d.status || "pending",
+      });
+
+      if (res.data && Array.isArray(res.data.payments) && res.data.payments.length > 0) {
+        localStorage.removeItem(key);
+      }
+    } catch {
+      // Server may not accept payments patch yet; keep local ledger safely
+    }
+  }
 }
 
 export function getLastNotifiedDate() {
@@ -551,4 +663,127 @@ export function removeLocalPendingSms(id) {
   window.dispatchEvent(new Event("mb-sms-updated"));
   return updated;
 }
+
+// ---------- Default & Custom Expense Categories ----------
+export const DEFAULT_CATEGORIES = [
+  { id: "default_food", name: "Food", emoji: "🍔", color: "#667eea", isDefault: true },
+  { id: "default_travel", name: "Travel", emoji: "🚗", color: "#4facfe", isDefault: true },
+  { id: "default_shopping", name: "Shopping", emoji: "🛍️", color: "#43e97b", isDefault: true },
+  { id: "default_bills", name: "Bills", emoji: "💡", color: "#764ba2", isDefault: true },
+  { id: "default_entertainment", name: "Entertainment", emoji: "🎬", color: "#f59e0b", isDefault: true },
+  { id: "default_healthcare", name: "Healthcare", emoji: "🏥", color: "#ef4444", isDefault: true },
+  { id: "default_education", name: "Education", emoji: "📚", color: "#f093fb", isDefault: true },
+  { id: "default_other", name: "Other", emoji: "📦", color: "#64748b", isDefault: true },
+];
+
+const CUSTOM_CATEGORIES_KEY = "mb_custom_categories";
+
+export function getStoredCustomCategories() {
+  try {
+    const raw = localStorage.getItem(CUSTOM_CATEGORIES_KEY);
+    if (raw) {
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr)) return arr;
+    }
+  } catch (e) {
+    console.error("Failed to read custom categories", e);
+  }
+  return [];
+}
+
+export function saveStoredCustomCategories(list) {
+  const clean = Array.isArray(list) ? list : [];
+  localStorage.setItem(CUSTOM_CATEGORIES_KEY, JSON.stringify(clean));
+  window.dispatchEvent(new Event("mb-categories-updated"));
+  return clean;
+}
+
+export function getAllCategories() {
+  const custom = getStoredCustomCategories();
+  return [...DEFAULT_CATEGORIES, ...custom];
+}
+
+export function getCategoryMeta(categoryName) {
+  const target = String(categoryName || "Other").trim().toLowerCase();
+  const match = getAllCategories().find(
+    (c) => String(c.name || "").trim().toLowerCase() === target
+  );
+  if (match) return match;
+  return {
+    id: `unknown_${target}`,
+    name: categoryName || "Other",
+    emoji: "🏷️",
+    color: "#667eea",
+    isDefault: false,
+  };
+}
+
+export async function fetchAndSyncCustomCategories(apiBase) {
+  try {
+    const res = await axios.get(`${apiBase}/categories`);
+    if (Array.isArray(res.data)) {
+      saveStoredCustomCategories(res.data);
+    }
+  } catch {
+    // Use cached custom categories if offline or backend update pending
+  }
+  return getAllCategories();
+}
+
+export async function createCustomCategorySynced(apiBase, { name, emoji = "🏷️", color = "#667eea" }) {
+  const cleanName = String(name || "").trim();
+  const cleanEmoji = String(emoji || "🏷️").trim() || "🏷️";
+  const cleanColor = String(color || "#667eea").trim() || "#667eea";
+
+  if (!cleanName) {
+    throw new Error("Category name is required");
+  }
+  const existing = getAllCategories();
+  if (existing.some((c) => c.name.trim().toLowerCase() === cleanName.toLowerCase())) {
+    throw new Error("Category already exists");
+  }
+
+  let created = {
+    id: `local_cat_${Date.now()}`,
+    name: cleanName,
+    emoji: cleanEmoji,
+    color: cleanColor,
+    isDefault: false,
+  };
+
+  try {
+    const res = await axios.post(`${apiBase}/categories`, {
+      name: cleanName,
+      emoji: cleanEmoji,
+      color: cleanColor,
+    });
+    if (res.data && res.data.id) {
+      created = res.data;
+    }
+  } catch (err) {
+    // If backend validation failed (e.g. 400), bubble it up; only fallback on 404/network
+    if (err.response && err.response.status !== 404) {
+      const msg = err.response?.data?.detail || "Failed to add category";
+      throw new Error(typeof msg === "string" ? msg : "Failed to add category");
+    }
+  }
+
+  const nextCustom = [...getStoredCustomCategories(), created];
+  saveStoredCustomCategories(nextCustom);
+  return { created, all: getAllCategories() };
+}
+
+export async function deleteCustomCategorySynced(apiBase, categoryId) {
+  try {
+    if (!String(categoryId).startsWith("local_cat_")) {
+      await axios.delete(`${apiBase}/categories/${categoryId}`);
+    }
+  } catch {
+    // Ignore 404 fallback errors
+  }
+  const nextCustom = getStoredCustomCategories().filter((c) => c.id !== categoryId);
+  saveStoredCustomCategories(nextCustom);
+  return getAllCategories();
+}
+
 

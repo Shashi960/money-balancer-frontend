@@ -28,6 +28,7 @@ import {
   formatINR,
   formatDateDisplay,
   evaluateMathExpression,
+  syncLocalDebtLedgersToServer,
 } from "@/lib/financeUtils";
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
@@ -126,6 +127,9 @@ export default function Debts() {
         };
       });
       setDebts(enrichedData);
+
+      // Background sync any local fallback ledgers up to the server cleanly
+      syncLocalDebtLedgersToServer(API, rawData).catch(() => {});
 
       // Keep active history debt in sync if currently open
       if (activeDebtForHistory) {

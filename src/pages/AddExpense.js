@@ -10,21 +10,13 @@ import {
   formatINR,
   formatDateDisplay,
   parseSingleBankSms,
+  getAllCategories,
+  fetchAndSyncCustomCategories,
+  createCustomCategorySynced,
 } from "@/lib/financeUtils";
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
 const API = `${BACKEND_URL}/api`;
-
-const categories = [
-  "Food",
-  "Travel",
-  "Shopping",
-  "Bills",
-  "Entertainment",
-  "Healthcare",
-  "Education",
-  "Other",
-];
 
 const QUICK_PRESETS = [
   { label: "☕ Coffee / Tea", title: "Coffee", category: "Food" },
@@ -54,6 +46,40 @@ export default function AddExpense() {
   const [smsPasteBox, setSmsPasteBox] = useState(false);
   const [smsRaw, setSmsRaw] = useState("");
   const [submitting, setSubmitting] = useState(false);
+
+  // Dynamic & Custom Categories
+  const [categories, setCategories] = useState(getAllCategories());
+  const [showNewCatBox, setShowNewCatBox] = useState(false);
+  const [newCatName, setNewCatName] = useState("");
+  const [newCatEmoji, setNewCatEmoji] = useState("🏷️");
+
+  useEffect(() => {
+    fetchAndSyncCustomCategories(API).then(setCategories).catch(() => {});
+    const onCatUpdated = () => setCategories(getAllCategories());
+    window.addEventListener("mb-categories-updated", onCatUpdated);
+    return () => window.removeEventListener("mb-categories-updated", onCatUpdated);
+  }, []);
+
+  const handleQuickCreateCategory = async () => {
+    if (!newCatName.trim()) {
+      toast.error("Enter a category name");
+      return;
+    }
+    try {
+      const { created, all } = await createCustomCategorySynced(API, {
+        name: newCatName,
+        emoji: newCatEmoji,
+      });
+      setCategories(all);
+      setFormData((prev) => ({ ...prev, category: created.name }));
+      setNewCatName("");
+      setNewCatEmoji("🏷️");
+      setShowNewCatBox(false);
+      toast.success(`Category "${created.emoji} ${created.name}" created & selected!`);
+    } catch (err) {
+      toast.error(err.message || "Failed to add category");
+    }
+  };
 
   const applySmsToForm = (rawText) => {
     const parsed = parseSingleBankSms(rawText);
@@ -501,18 +527,78 @@ export default function AddExpense() {
           </div>
 
           <div className="form-group">
-            <label className="form-label" htmlFor="category">
-              Category *
-            </label>
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                marginBottom: "0.45rem",
+              }}
+            >
+              <label className="form-label" htmlFor="category" style={{ marginBottom: 0 }}>
+                Category *
+              </label>
+              <button
+                type="button"
+                className="chip-btn"
+                style={{ fontSize: "0.75rem", padding: "0.2rem 0.6rem", color: "#667eea" }}
+                onClick={() => setShowNewCatBox((prev) => !prev)}
+                data-testid="toggle-custom-cat-btn"
+              >
+                <Plus size={13} /> Custom Category
+              </button>
+            </div>
+
+            {showNewCatBox && (
+              <div
+                style={{
+                  display: "flex",
+                  gap: "0.45rem",
+                  flexWrap: "wrap",
+                  marginBottom: "0.75rem",
+                  padding: "0.65rem",
+                  borderRadius: "12px",
+                  background: "var(--mb-subtle-bg, #f8fafc)",
+                  border: "1px solid var(--mb-border, #e2e8f0)",
+                }}
+              >
+                <input
+                  type="text"
+                  className="form-input"
+                  value={newCatEmoji}
+                  onChange={(e) => setNewCatEmoji(e.target.value)}
+                  maxLength={4}
+                  style={{ width: "52px", textAlign: "center", padding: "0.4rem" }}
+                  title="Emoji"
+                />
+                <input
+                  type="text"
+                  className="form-input"
+                  placeholder="e.g. Gym, Rent, Pets"
+                  value={newCatName}
+                  onChange={(e) => setNewCatName(e.target.value)}
+                  style={{ flex: "1 1 140px", padding: "0.45rem 0.7rem", fontSize: "0.875rem" }}
+                />
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={handleQuickCreateCategory}
+                >
+                  Add
+                </button>
+              </div>
+            )}
+
             <div className="preset-chips" style={{ marginBottom: "0.5rem" }}>
               {categories.map((cat) => (
                 <button
-                  key={cat}
+                  key={cat.id || cat.name}
                   type="button"
-                  className={`chip-btn ${formData.category === cat ? "active" : ""}`}
-                  onClick={() => setFormData({ ...formData, category: cat })}
+                  className={`chip-btn ${formData.category === cat.name ? "active" : ""}`}
+                  onClick={() => setFormData({ ...formData, category: cat.name })}
                 >
-                  {cat}
+                  <span>{cat.emoji || "🏷️"}</span>
+                  <span>{cat.name}</span>
                 </button>
               ))}
             </div>

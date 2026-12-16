@@ -24,6 +24,8 @@ import {
   formatINR,
   formatDateDisplay,
   exportExpensesToCSV,
+  fetchAndSyncCustomCategories,
+  getCategoryMeta,
 } from "@/lib/financeUtils";
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
@@ -48,6 +50,7 @@ export default function MonthlyReport() {
 
   useEffect(() => {
     fetchAllData();
+    fetchAndSyncCustomCategories(API).catch(() => {});
   }, []);
 
   const fetchAllData = async () => {
@@ -334,7 +337,8 @@ export default function MonthlyReport() {
                         activeMonthData.total > 0
                           ? (amt / activeMonthData.total) * 100
                           : 0;
-                      const color = CATEGORY_COLORS[cat] || "#667eea";
+                      const meta = getCategoryMeta(cat);
+                      const color = CATEGORY_COLORS[cat] || meta?.color || "#667eea";
                       return (
                         <div key={cat}>
                           <div
@@ -346,8 +350,10 @@ export default function MonthlyReport() {
                               marginBottom: "0.25rem",
                             }}
                           >
-                            <span style={{ color: "#1e293b" }}>{cat}</span>
-                            <span style={{ color: "#475569" }}>
+                            <span style={{ color: "var(--mb-text, #1e293b)" }}>
+                              {meta?.emoji ? `${meta.emoji} ` : ""}{cat}
+                            </span>
+                            <span style={{ color: "var(--mb-muted, #475569)" }}>
                               ₹{formatINR(amt)} ({pct.toFixed(1)}%)
                             </span>
                           </div>
@@ -395,7 +401,7 @@ export default function MonthlyReport() {
                       <tr
                         key={m.month}
                         style={{
-                          background: isSelected ? "#f0f4ff" : undefined,
+                          background: isSelected ? "var(--mb-selected-bg, #f0f4ff)" : undefined,
                           cursor: "pointer",
                         }}
                         onClick={() => setSelectedMonth(m.month)}
