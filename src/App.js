@@ -14,6 +14,7 @@ import AddExpense from "@/pages/AddExpense";
 import Expenses from "@/pages/Expenses";
 import MonthlyReport from "@/pages/MonthlyReport";
 import Debts from "@/pages/Debts";
+import MySavings from "@/pages/MySavings";
 import Settings from "@/pages/Settings";
 import Login from "@/pages/Login";
 import ErrorBoundary from "@/components/ErrorBoundary";
@@ -25,6 +26,7 @@ import {
   Receipt,
   Calendar,
   HandCoins,
+  PiggyBank,
   Settings as SettingsIcon,
   LogOut,
 } from "lucide-react";
@@ -45,6 +47,7 @@ const navItems = [
   { path: "/monthly", icon: Calendar, label: "Monthly", mobileLabel: "Monthly" },
   { path: "/expenses", icon: Receipt, label: "Expenses", mobileLabel: "History" },
   { path: "/debts", icon: HandCoins, label: "Debts", mobileLabel: "Debts" },
+  { path: "/savings", icon: PiggyBank, label: "My Savings", mobileLabel: "Savings" },
   { path: "/settings", icon: SettingsIcon, label: "Settings", mobileLabel: "Settings" },
 ];
 
@@ -233,6 +236,7 @@ function App() {
               <Route path="/monthly" element={<MonthlyReport />} />
               <Route path="/expenses" element={<Expenses />} />
               <Route path="/debts" element={<Debts />} />
+              <Route path="/savings" element={<MySavings />} />
               <Route path="/settings" element={<Settings />} />
             </Routes>
           </ErrorBoundary>

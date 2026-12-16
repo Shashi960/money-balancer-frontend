@@ -11,6 +11,7 @@ import {
   Smartphone,
   Copy,
   Sparkles,
+  KeyRound,
 } from "lucide-react";
 import {
   getReminderSettings,
@@ -47,16 +48,30 @@ export default function Settings() {
   });
   const [passwordLoading, setPasswordLoading] = useState(false);
 
+  // My Savings Secret Code state
+  const [hasSavingsCode, setHasSavingsCode] = useState(false);
+  const [savingsCodeData, setSavingsCodeData] = useState({
+    account_password: "",
+    secret_code: "",
+    confirm_secret_code: "",
+  });
+  const [savingsCodeLoading, setSavingsCodeLoading] = useState(false);
+
   useEffect(() => {
     fetchLimit();
   }, []);
 
   const fetchLimit = async () => {
     try {
-      const [limitRes, webhookRes] = await Promise.all([
+      const [limitRes, webhookRes, savingsStatusRes] = await Promise.all([
         axios.get(`${API}/limit`),
         axios.get(`${API}/sms-webhook-info`).catch(() => ({ data: null })),
+        axios.get(`${API}/savings/status`).catch(() => ({ data: null })),
       ]);
+
+      if (savingsStatusRes?.data) {
+        setHasSavingsCode(Boolean(savingsStatusRes.data.has_secret_code));
+      }
 
       setFormData({
         weekly_limit: limitRes.data.weekly_limit || "",
@@ -195,6 +210,35 @@ export default function Settings() {
       toast.error(errMsg);
     } finally {
       setPasswordLoading(false);
+    }
+  };
+
+  const handleSavingsCodeSubmit = async (e) => {
+    e.preventDefault();
+    const cleanCode = savingsCodeData.secret_code.trim();
+    if (cleanCode.length < 4) {
+      toast.error("Secret code must be at least 4 characters");
+      return;
+    }
+    if (cleanCode !== savingsCodeData.confirm_secret_code.trim()) {
+      toast.error("Secret codes do not match");
+      return;
+    }
+
+    setSavingsCodeLoading(true);
+    try {
+      await axios.post(`${API}/savings/setup-code`, {
+        secret_code: cleanCode,
+        account_password: hasSavingsCode ? savingsCodeData.account_password : undefined,
+      });
+      setHasSavingsCode(true);
+      setSavingsCodeData({ account_password: "", secret_code: "", confirm_secret_code: "" });
+      toast.success("My Savings secret code saved!");
+    } catch (error) {
+      console.error("Error updating savings secret code:", error);
+      toast.error(error.response?.data?.detail || "Failed to save My Savings secret code");
+    } finally {
+      setSavingsCodeLoading(false);
     }
   };
 
@@ -546,6 +590,98 @@ export default function Settings() {
           >
             <Save size={20} />
             {passwordLoading ? "Saving..." : "Save New Password"}
+          </button>
+        </form>
+      </div>
+
+      {/* My Savings Secret Code Card */}
+      <div className="card" style={{ maxWidth: "600px", margin: "2rem auto 0 auto" }}>
+        <h3 className="card-title" style={{ marginBottom: "1rem", fontSize: "1rem" }}>
+          <KeyRound size={20} style={{ display: "inline", marginRight: "0.5rem", color: "#667eea" }} />
+          My Savings Secret Code
+        </h3>
+
+        <p style={{ fontSize: "0.85rem", color: "#64748b", marginBottom: "1.25rem", lineHeight: 1.5 }}>
+          {hasSavingsCode
+            ? "Your My Savings vault is protected with a dedicated secret code. Verify with your account login password below to change it."
+            : "Set a dedicated secret code to lock and open the My Savings section in the sidebar."}
+        </p>
+
+        <form onSubmit={handleSavingsCodeSubmit}>
+          {hasSavingsCode && (
+            <div className="form-group">
+              <label className="form-label" htmlFor="savings_account_password">
+                Account Login Password
+              </label>
+              <input
+                id="savings_account_password"
+                type="password"
+                className="form-input"
+                required
+                placeholder="Enter your MoneyBalancer login password"
+                value={savingsCodeData.account_password}
+                onChange={(e) =>
+                  setSavingsCodeData({
+                    ...savingsCodeData,
+                    account_password: e.target.value,
+                  })
+                }
+              />
+            </div>
+          )}
+
+          <div className="form-group">
+            <label className="form-label" htmlFor="savings_new_code">
+              {hasSavingsCode ? "New Secret Code" : "Secret Code"}
+            </label>
+            <input
+              id="savings_new_code"
+              type="password"
+              className="form-input"
+              required
+              placeholder="Min 4 characters"
+              value={savingsCodeData.secret_code}
+              onChange={(e) =>
+                setSavingsCodeData({
+                  ...savingsCodeData,
+                  secret_code: e.target.value,
+                })
+              }
+            />
+          </div>
+
+          <div className="form-group">
+            <label className="form-label" htmlFor="savings_confirm_code">
+              Confirm Secret Code
+            </label>
+            <input
+              id="savings_confirm_code"
+              type="password"
+              className="form-input"
+              required
+              placeholder="Re-enter secret code"
+              value={savingsCodeData.confirm_secret_code}
+              onChange={(e) =>
+                setSavingsCodeData({
+                  ...savingsCodeData,
+                  confirm_secret_code: e.target.value,
+                })
+              }
+            />
+          </div>
+
+          <button
+            type="submit"
+            className="btn btn-primary"
+            style={{ width: "100%", justifyContent: "center" }}
+            disabled={savingsCodeLoading}
+          >
+            <Save size={20} />
+            {savingsCodeLoading
+              ? "Saving..."
+              : hasSavingsCode
+              ? "Update Savings Secret Code"
+              : "Set Savings Secret Code"}
           </button>
         </form>
       </div>
