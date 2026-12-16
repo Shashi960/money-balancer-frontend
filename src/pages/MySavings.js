@@ -56,6 +56,7 @@ const getErrorMessage = (error, fallback = "An unexpected error occurred") => {
 export default function MySavings() {
   // Vault lock / auth state (kept in component memory only so navigating away re-locks it)
   const [statusLoading, setStatusLoading] = useState(true);
+  const [backendPendingDeploy, setBackendPendingDeploy] = useState(false);
   const [hasSecretCode, setHasSecretCode] = useState(true);
   const [unlocked, setUnlocked] = useState(false);
   const [activeSecretCode, setActiveSecretCode] = useState("");
@@ -104,12 +105,17 @@ export default function MySavings() {
 
   const checkSavingsStatus = async () => {
     setStatusLoading(true);
+    setBackendPendingDeploy(false);
     try {
       const res = await axios.get(`${API}/savings/status`);
       setHasSecretCode(Boolean(res.data?.has_secret_code));
     } catch (error) {
       console.error("Error checking savings status:", error);
-      toast.error(getErrorMessage(error, "Failed to load My Savings status"));
+      if (error.response?.status === 404) {
+        setBackendPendingDeploy(true);
+      } else {
+        toast.error(getErrorMessage(error, "Failed to load My Savings status"));
+      }
     } finally {
       setStatusLoading(false);
     }
@@ -408,7 +414,40 @@ export default function MySavings() {
             {hasSecretCode ? <Lock size={28} /> : <ShieldCheck size={28} />}
           </div>
 
-          {!hasSecretCode ? (
+          {backendPendingDeploy ? (
+            <>
+              <h2
+                style={{
+                  fontFamily: "'Space Grotesk', sans-serif",
+                  fontSize: "1.35rem",
+                  fontWeight: 700,
+                  color: "#1e293b",
+                  marginBottom: "0.5rem",
+                }}
+              >
+                Backend Update Pending
+              </h2>
+              <p
+                style={{
+                  fontSize: "0.875rem",
+                  color: "#64748b",
+                  marginBottom: "1.25rem",
+                  lineHeight: 1.55,
+                }}
+              >
+                The new <strong>My Savings</strong> backend service is still deploying on Render. If it does not start automatically, open your Render Dashboard and click{" "}
+                <strong>Manual Deploy → Deploy latest commit</strong>, then click Retry below.
+              </p>
+              <Button
+                type="button"
+                className="btn btn-primary"
+                style={{ width: "100%", justifyContent: "center" }}
+                onClick={checkSavingsStatus}
+              >
+                Retry Connection
+              </Button>
+            </>
+          ) : !hasSecretCode ? (
             <>
               <h2
                 style={{
