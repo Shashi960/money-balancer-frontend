@@ -19,6 +19,8 @@ import {
   Calendar,
   Edit,
   Target,
+  Wallet,
+  Smartphone,
 } from "lucide-react";
 import {
   Dialog,
@@ -86,6 +88,8 @@ export default function MySavings() {
 
   // Savings Data State
   const [balance, setBalance] = useState(0);
+  const [cashBalance, setCashBalance] = useState(0);
+  const [onlineBalance, setOnlineBalance] = useState(0);
   const [totalAdded, setTotalAdded] = useState(0);
   const [totalDeducted, setTotalDeducted] = useState(0);
   const [transactions, setTransactions] = useState([]);
@@ -93,6 +97,7 @@ export default function MySavings() {
 
   // Add / Deduct Transaction Form State
   const [txType, setTxType] = useState("add"); // "add" | "deduct"
+  const [txMode, setTxMode] = useState("online"); // "cash" | "online"
   const [amountInput, setAmountInput] = useState("");
   const [dateInput, setDateInput] = useState(getLocalToday());
   const [notesInput, setNotesInput] = useState("");
@@ -104,6 +109,7 @@ export default function MySavings() {
   const [editingTx, setEditingTx] = useState(null);
   const [editTxData, setEditTxData] = useState({
     tx_type: "add",
+    mode: "online",
     amount: "",
     date: getLocalToday(),
     notes: "",
@@ -125,6 +131,7 @@ export default function MySavings() {
   // Ledger Search & Filter
   const [searchQuery, setSearchQuery] = useState("");
   const [typeFilter, setTypeFilter] = useState("all");
+  const [modeFilter, setModeFilter] = useState("all");
   const [goalFilter, setGoalFilter] = useState("all"); // "all" | "add" | "deduct"
 
   useEffect(() => {
@@ -150,7 +157,18 @@ export default function MySavings() {
   };
 
   const applySummaryData = (data) => {
-    setBalance(Number(data?.balance) || 0);
+    const totalBal = Number(data?.balance) || 0;
+    const cashBal =
+      data?.cash_balance !== undefined && data?.cash_balance !== null
+        ? Number(data.cash_balance) || 0
+        : 0;
+    const onlineBal =
+      data?.online_balance !== undefined && data?.online_balance !== null
+        ? Number(data.online_balance) || 0
+        : totalBal;
+    setBalance(totalBal);
+    setCashBalance(cashBal);
+    setOnlineBalance(onlineBal);
     setTotalAdded(Number(data?.total_added) || 0);
     setTotalDeducted(Number(data?.total_deducted) || 0);
     setTransactions(Array.isArray(data?.transactions) ? data.transactions : []);
@@ -264,6 +282,8 @@ export default function MySavings() {
     setTransactions([]);
     setGoals([]);
     setBalance(0);
+    setCashBalance(0);
+    setOnlineBalance(0);
     setTotalAdded(0);
     setTotalDeducted(0);
     setCodeInput("");
@@ -306,8 +326,18 @@ export default function MySavings() {
   const parsedAmount =
     calculatedAmount !== null ? calculatedAmount : parseFloat(rawAmountStr) || 0;
 
+  const activeModeBalance = txMode === "cash" ? cashBalance : onlineBalance;
+  const activeModeLabel = txMode === "cash" ? "Cash" : "Online";
+
   const isInsufficientBalance =
-    txType === "deduct" && parsedAmount > 0 && parsedAmount > balance;
+    txType === "deduct" && parsedAmount > 0 && (parsedAmount > balance || parsedAmount > activeModeBalance);
+
+  const previewModeBalance = useMemo(() => {
+    if (!parsedAmount || parsedAmount <= 0 || isNaN(parsedAmount)) return activeModeBalance;
+    return txType === "add"
+      ? Math.round((activeModeBalance + parsedAmount) * 100) / 100
+      : Math.round((activeModeBalance - parsedAmount) * 100) / 100;
+  }, [activeModeBalance, parsedAmount, txType]);
 
   const previewBalance = useMemo(() => {
     if (!parsedAmount || parsedAmount <= 0 || isNaN(parsedAmount)) return balance;
@@ -326,11 +356,19 @@ export default function MySavings() {
       toast.error("Please select a date");
       return;
     }
-    if (txType === "deduct" && parsedAmount > balance) {
-      toast.error(
-        `Cannot deduct ₹${formatINR(parsedAmount)}: your current savings balance is ₹${formatINR(balance)}`
-      );
-      return;
+    if (txType === "deduct") {
+      if (parsedAmount > balance) {
+        toast.error(
+          `Cannot deduct ₹${formatINR(parsedAmount)}: your total savings balance is ₹${formatINR(balance)}`
+        );
+        return;
+      }
+      if (parsedAmount > activeModeBalance) {
+        toast.error(
+          `Cannot deduct ₹${formatINR(parsedAmount)} from ${activeModeLabel}: available ${activeModeLabel} balance is ₹${formatINR(activeModeBalance)}`
+        );
+        return;
+      }
     }
 
     setTxSubmitting(true);
@@ -338,6 +376,7 @@ export default function MySavings() {
       const res = await axios.post(`${API}/savings/transactions`, {
         secret_code: activeSecretCode,
         tx_type: txType,
+        mode: txMode,
         amount: parsedAmount,
         date: dateInput,
         notes: notesInput.trim(),
@@ -346,8 +385,8 @@ export default function MySavings() {
       applySummaryData(res.data);
       toast.success(
         txType === "add"
-          ? `Added ₹${formatINR(parsedAmount)} to My Savings! New balance: ₹${formatINR(res.data.balance)}`
-          : `Deducted ₹${formatINR(parsedAmount)} from My Savings. Remaining: ₹${formatINR(res.data.balance)}`
+          ? `Added ₹${formatINR(parsedAmount)} (${activeModeLabel}) to My Savings! Total: ₹${formatINR(res.data.balance)}`
+          : `Deducted ₹${formatINR(parsedAmount)} (${activeModeLabel}) from My Savings. Total: ₹${formatINR(res.data.balance)}`
       );
       setAmountInput("");
       setNotesInput("");
@@ -381,6 +420,7 @@ export default function MySavings() {
     setEditingTx(tx);
     setEditTxData({
       tx_type: tx.tx_type || "add",
+      mode: (tx.mode || "online").toLowerCase() === "cash" ? "cash" : "online",
       amount: String(tx.amount || ""),
       date: tx.date || getLocalToday(),
       notes: tx.notes || "",
@@ -408,6 +448,7 @@ export default function MySavings() {
       const res = await axios.patch(`${API}/savings/transactions/${editingTx.id}`, {
         secret_code: activeSecretCode,
         tx_type: editTxData.tx_type,
+        mode: editTxData.mode || "online",
         amount: finalAmt,
         date: editTxData.date,
         notes: editTxData.notes.trim(),
@@ -513,6 +554,8 @@ export default function MySavings() {
   const filteredTransactions = useMemo(() => {
     return transactions.filter((tx) => {
       if (typeFilter !== "all" && tx.tx_type !== typeFilter) return false;
+      const normalizedMode = (tx.mode || "online").toLowerCase() === "cash" ? "cash" : "online";
+      if (modeFilter !== "all" && normalizedMode !== modeFilter) return false;
       if (goalFilter !== "all") {
         if (goalFilter === "unallocated" && tx.goal_id) return false;
         if (goalFilter !== "unallocated" && tx.goal_id !== goalFilter) return false;
@@ -522,13 +565,14 @@ export default function MySavings() {
         return (
           (tx.notes || "").toLowerCase().includes(q) ||
           (tx.goal_name || "").toLowerCase().includes(q) ||
+          normalizedMode.includes(q) ||
           (tx.date || "").toLowerCase().includes(q) ||
           String(tx.amount || "").includes(q)
         );
       }
       return true;
     });
-  }, [transactions, typeFilter, goalFilter, searchQuery]);
+  }, [transactions, typeFilter, modeFilter, goalFilter, searchQuery]);
 
   if (statusLoading) {
     return (
@@ -967,7 +1011,7 @@ export default function MySavings() {
         </DialogContent>
       </Dialog>
 
-      {/* Summary Stat Cards */}
+      {/* Summary Stat Cards (Total Savings = Cash + Online) */}
       <div className="stats-grid">
         <div
           className="stat-card"
@@ -982,7 +1026,7 @@ export default function MySavings() {
               className="card-title"
               style={{ color: "rgba(255,255,255,0.85)", marginBottom: 0 }}
             >
-              Existing Savings Balance
+              Total Existing Savings
             </span>
             <div
               className="stat-icon"
@@ -998,48 +1042,66 @@ export default function MySavings() {
           >
             ₹{formatINR(balance)}
           </div>
-          <div className="card-subtitle" style={{ color: "rgba(255,255,255,0.8)" }}>
-            Total available in private vault
+          <div className="card-subtitle" style={{ color: "rgba(255,255,255,0.88)", fontWeight: 500 }}>
+            💵 ₹{formatINR(cashBalance)} Cash + 🏦 ₹{formatINR(onlineBalance)} Online
           </div>
         </div>
 
         <div className="stat-card">
           <div className="stat-header">
             <span className="card-title" style={{ marginBottom: 0 }}>
-              Total Added
+              Cash Savings (In Hand)
             </span>
             <div
               className="stat-icon"
               style={{ background: "#ecfdf5", color: "#10b981" }}
             >
-              <ArrowDownLeft size={22} />
+              <Wallet size={22} />
             </div>
           </div>
-          <div className="card-value" style={{ color: "#10b981" }}>
-            +₹{formatINR(totalAdded)}
+          <div className="card-value" style={{ color: "#10b981" }} data-testid="savings-cash-value">
+            ₹{formatINR(cashBalance)}
           </div>
-          <div className="card-subtitle">
-            {addedCount} {addedCount === 1 ? "deposit" : "deposits"} recorded
-          </div>
+          <div className="card-subtitle">Physical cash stored</div>
         </div>
 
         <div className="stat-card">
           <div className="stat-header">
             <span className="card-title" style={{ marginBottom: 0 }}>
-              Total Deducted
+              Online / Account Savings
             </span>
             <div
               className="stat-icon"
-              style={{ background: "#fee2e2", color: "#ef4444" }}
+              style={{ background: "#eef2ff", color: "#667eea" }}
             >
-              <ArrowUpRight size={22} />
+              <Smartphone size={22} />
             </div>
           </div>
-          <div className="card-value" style={{ color: "#ef4444" }}>
-            -₹{formatINR(totalDeducted)}
+          <div className="card-value" style={{ color: "#667eea" }} data-testid="savings-online-value">
+            ₹{formatINR(onlineBalance)}
           </div>
-          <div className="card-subtitle">
-            {deductedCount} {deductedCount === 1 ? "withdrawal" : "withdrawals"} recorded
+          <div className="card-subtitle">Bank account / UPI savings</div>
+        </div>
+
+        <div className="stat-card">
+          <div className="stat-header">
+            <span className="card-title" style={{ marginBottom: 0 }}>
+              Deposits & Withdrawals
+            </span>
+            <div
+              className="stat-icon"
+              style={{ background: "#f1f5f9", color: "#475569" }}
+            >
+              <ArrowDownLeft size={22} />
+            </div>
+          </div>
+          <div style={{ display: "flex", flexDirection: "column", gap: "0.25rem" }}>
+            <div style={{ fontSize: "1.05rem", fontWeight: 700, color: "#10b981" }}>
+              +₹{formatINR(totalAdded)} ({addedCount})
+            </div>
+            <div style={{ fontSize: "1.05rem", fontWeight: 700, color: "#ef4444" }}>
+              -₹{formatINR(totalDeducted)} ({deductedCount})
+            </div>
           </div>
         </div>
       </div>
@@ -1063,17 +1125,31 @@ export default function MySavings() {
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleEditTxSubmit}>
-            <div className="form-group">
-              <label className="form-label">Type *</label>
-              <select
-                className="form-select"
-                value={editTxData.tx_type}
-                onChange={(e) => setEditTxData({ ...editTxData, tx_type: e.target.value })}
-                data-testid="edit-savings-type"
-              >
-                <option value="add">+ Add to Savings</option>
-                <option value="deduct">- Deduct from Savings</option>
-              </select>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.75rem" }}>
+              <div className="form-group">
+                <label className="form-label">Type *</label>
+                <select
+                  className="form-select"
+                  value={editTxData.tx_type}
+                  onChange={(e) => setEditTxData({ ...editTxData, tx_type: e.target.value })}
+                  data-testid="edit-savings-type"
+                >
+                  <option value="add">+ Add to Savings</option>
+                  <option value="deduct">- Deduct from Savings</option>
+                </select>
+              </div>
+              <div className="form-group">
+                <label className="form-label">Stored In *</label>
+                <select
+                  className="form-select"
+                  value={editTxData.mode}
+                  onChange={(e) => setEditTxData({ ...editTxData, mode: e.target.value })}
+                  data-testid="edit-savings-mode"
+                >
+                  <option value="online">🏦 Online (Account)</option>
+                  <option value="cash">💵 Cash (In Hand)</option>
+                </select>
+              </div>
             </div>
             <div className="form-group">
               <label className="form-label">Amount (₹) *</label>
@@ -1420,64 +1496,129 @@ export default function MySavings() {
             marginBottom: "1.25rem",
           }}
         >
-          <h3 className="card-title" style={{ marginBottom: 0, fontSize: "0.95rem" }}>
-            Update Savings Balance
-          </h3>
+          <div>
+            <h3 className="card-title" style={{ marginBottom: "0.15rem", fontSize: "0.95rem" }}>
+              Update Savings Balance
+            </h3>
+            <p className="card-subtitle" style={{ fontSize: "0.78rem" }}>
+              Choose Cash or Online — Total Savings automatically equals Cash + Online
+            </p>
+          </div>
 
-          {/* Segmented Add / Deduct Switcher */}
-          <div
-            style={{
-              display: "inline-flex",
-              background: "#f1f5f9",
-              padding: "0.25rem",
-              borderRadius: "12px",
-              gap: "0.25rem",
-            }}
-          >
-            <button
-              type="button"
-              onClick={() => setTxType("add")}
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "0.6rem", alignItems: "center" }}>
+            {/* Cash vs Online Mode Switcher */}
+            <div
               style={{
                 display: "inline-flex",
-                alignItems: "center",
-                gap: "0.35rem",
-                padding: "0.5rem 1rem",
-                borderRadius: "9px",
-                border: "none",
-                cursor: "pointer",
-                fontWeight: 600,
-                fontSize: "0.85rem",
-                background: txType === "add" ? "#10b981" : "transparent",
-                color: txType === "add" ? "white" : "#64748b",
-                transition: "all 0.15s ease",
+                background: "var(--mb-subtle-bg, #f1f5f9)",
+                border: "1px solid var(--mb-border, #e2e8f0)",
+                padding: "0.25rem",
+                borderRadius: "12px",
+                gap: "0.25rem",
               }}
-              data-testid="savings-mode-add"
             >
-              <Plus size={16} />
-              <span>Add Amount</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setTxType("deduct")}
+              <button
+                type="button"
+                onClick={() => setTxMode("cash")}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "0.35rem",
+                  padding: "0.45rem 0.9rem",
+                  borderRadius: "9px",
+                  border: "none",
+                  cursor: "pointer",
+                  fontWeight: 600,
+                  fontSize: "0.82rem",
+                  background: txMode === "cash" ? "#059669" : "transparent",
+                  color: txMode === "cash" ? "white" : "#64748b",
+                  transition: "all 0.15s ease",
+                }}
+                data-testid="savings-source-cash"
+              >
+                <Wallet size={15} />
+                <span>💵 Cash</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setTxMode("online")}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "0.35rem",
+                  padding: "0.45rem 0.9rem",
+                  borderRadius: "9px",
+                  border: "none",
+                  cursor: "pointer",
+                  fontWeight: 600,
+                  fontSize: "0.82rem",
+                  background: txMode === "online" ? "#667eea" : "transparent",
+                  color: txMode === "online" ? "white" : "#64748b",
+                  transition: "all 0.15s ease",
+                }}
+                data-testid="savings-source-online"
+              >
+                <Smartphone size={15} />
+                <span>🏦 Online</span>
+              </button>
+            </div>
+
+            {/* Segmented Add / Deduct Switcher */}
+            <div
               style={{
                 display: "inline-flex",
-                alignItems: "center",
-                gap: "0.35rem",
-                padding: "0.5rem 1rem",
-                borderRadius: "9px",
-                border: "none",
-                cursor: "pointer",
-                fontWeight: 600,
-                fontSize: "0.85rem",
-                background: txType === "deduct" ? "#ef4444" : "transparent",
-                color: txType === "deduct" ? "white" : "#64748b",
-                transition: "all 0.15s ease",
+                background: "var(--mb-subtle-bg, #f1f5f9)",
+                border: "1px solid var(--mb-border, #e2e8f0)",
+                padding: "0.25rem",
+                borderRadius: "12px",
+                gap: "0.25rem",
               }}
-              data-testid="savings-mode-deduct"
             >
-              <Minus size={16} />
-              <span>Deduct Amount</span>
-            </button>
+              <button
+                type="button"
+                onClick={() => setTxType("add")}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "0.35rem",
+                  padding: "0.45rem 0.95rem",
+                  borderRadius: "9px",
+                  border: "none",
+                  cursor: "pointer",
+                  fontWeight: 600,
+                  fontSize: "0.82rem",
+                  background: txType === "add" ? "#10b981" : "transparent",
+                  color: txType === "add" ? "white" : "#64748b",
+                  transition: "all 0.15s ease",
+                }}
+                data-testid="savings-mode-add"
+              >
+                <Plus size={16} />
+                <span>Add</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setTxType("deduct")}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "0.35rem",
+                  padding: "0.45rem 0.95rem",
+                  borderRadius: "9px",
+                  border: "none",
+                  cursor: "pointer",
+                  fontWeight: 600,
+                  fontSize: "0.82rem",
+                  background: txType === "deduct" ? "#ef4444" : "transparent",
+                  color: txType === "deduct" ? "white" : "#64748b",
+                  transition: "all 0.15s ease",
+                }}
+                data-testid="savings-mode-deduct"
+              >
+                <Minus size={16} />
+                <span>Deduct</span>
+              </button>
+            </div>
           </div>
         </div>
 
@@ -1557,14 +1698,14 @@ export default function MySavings() {
                         ₹{val.toLocaleString("en-IN")}
                       </button>
                     ))}
-                    {balance > 0 && (
+                    {activeModeBalance > 0 && (
                       <button
                         type="button"
                         className="chip-btn"
                         style={{ fontSize: "0.72rem", padding: "0.2rem 0.55rem" }}
-                        onClick={() => setAmountInput(String(balance))}
+                        onClick={() => setAmountInput(String(activeModeBalance))}
                       >
-                        All (₹{formatINR(balance)})
+                        All {activeModeLabel} (₹{formatINR(activeModeBalance)})
                       </button>
                     )}
                   </>
@@ -1661,17 +1802,18 @@ export default function MySavings() {
             >
               {isInsufficientBalance ? (
                 <span>
-                  Insufficient balance! You only have ₹{formatINR(balance)} saved.
+                  Insufficient {activeModeLabel} balance! Available {activeModeLabel}: ₹
+                  {formatINR(activeModeBalance)}
                 </span>
               ) : (
                 <>
                   <span>
-                    {txType === "add"
-                      ? `₹${formatINR(balance)} + ₹${formatINR(parsedAmount)}`
-                      : `₹${formatINR(balance)} - ₹${formatINR(parsedAmount)}`}
+                    {activeModeLabel}: ₹{formatINR(activeModeBalance)}{" "}
+                    {txType === "add" ? "+" : "-"} ₹{formatINR(parsedAmount)} = ₹
+                    {formatINR(previewModeBalance)}
                   </span>
                   <span>
-                    Updated Balance: ₹{formatINR(previewBalance)}
+                    Total Savings (Cash + Online): ₹{formatINR(previewBalance)}
                   </span>
                 </>
               )}
@@ -1698,8 +1840,8 @@ export default function MySavings() {
                 {txSubmitting
                   ? "Saving Entry..."
                   : txType === "add"
-                  ? "Save & Add to Savings"
-                  : "Save & Deduct from Savings"}
+                  ? `Add to ${activeModeLabel} Savings`
+                  : `Deduct from ${activeModeLabel} Savings`}
               </span>
             </Button>
           </div>
@@ -1760,6 +1902,17 @@ export default function MySavings() {
                 ))}
               </select>
             )}
+            <select
+              className="form-select"
+              value={modeFilter}
+              onChange={(e) => setModeFilter(e.target.value)}
+              style={{ width: "auto", minWidth: "120px", padding: "0.45rem 0.65rem", fontSize: "0.82rem" }}
+              data-testid="savings-mode-filter"
+            >
+              <option value="all">Cash + Online</option>
+              <option value="cash">💵 Cash Only</option>
+              <option value="online">🏦 Online Only</option>
+            </select>
             <div className="preset-chips">
               {[
                 { id: "all", label: "All" },
@@ -1792,6 +1945,7 @@ export default function MySavings() {
                   <tr>
                     <th>Date</th>
                     <th>Type</th>
+                    <th>Mode</th>
                     <th>Note</th>
                     <th>Amount</th>
                     <th>Balance After</th>
@@ -1801,6 +1955,7 @@ export default function MySavings() {
                 <tbody>
                   {filteredTransactions.map((tx) => {
                     const isAdd = tx.tx_type !== "deduct";
+                    const isCash = (tx.mode || "online").toLowerCase() === "cash";
                     return (
                       <tr key={tx.id} data-testid={`savings-tx-${tx.id}`}>
                         <td>{formatDateDisplay(tx.date)}</td>
@@ -1816,6 +1971,21 @@ export default function MySavings() {
                             }}
                           >
                             {isAdd ? "+ Added" : "- Deducted"}
+                          </span>
+                        </td>
+                        <td>
+                          <span
+                            style={{
+                              padding: "0.2rem 0.6rem",
+                              borderRadius: "10px",
+                              fontSize: "0.76rem",
+                              fontWeight: 600,
+                              background: isCash ? "#ecfdf5" : "#eef2ff",
+                              color: isCash ? "#047857" : "#4338ca",
+                              border: `1px solid ${isCash ? "#a7f3d0" : "#c7d2fe"}`,
+                            }}
+                          >
+                            {isCash ? "💵 Cash" : "🏦 Online"}
                           </span>
                         </td>
                         <td style={{ color: tx.notes ? "var(--mb-text, #1e293b)" : "#94a3b8" }}>
@@ -1883,10 +2053,11 @@ export default function MySavings() {
             <div className="mobile-expense-list">
               {filteredTransactions.map((tx) => {
                 const isAdd = tx.tx_type !== "deduct";
+                const isCash = (tx.mode || "online").toLowerCase() === "cash";
                 return (
                   <div key={tx.id} className="mobile-expense-item">
                     <div style={{ minWidth: 0 }}>
-                      <div style={{ display: "flex", alignItems: "center", gap: "0.4rem", marginBottom: "0.2rem" }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: "0.35rem", flexWrap: "wrap", marginBottom: "0.2rem" }}>
                         <span
                           style={{
                             padding: "0.12rem 0.5rem",
@@ -1899,14 +2070,26 @@ export default function MySavings() {
                         >
                           {isAdd ? "Added" : "Deducted"}
                         </span>
-                        <span style={{ fontSize: "0.78rem", color: "#64748b" }}>
+                        <span
+                          style={{
+                            padding: "0.12rem 0.45rem",
+                            borderRadius: "10px",
+                            fontSize: "0.68rem",
+                            fontWeight: 600,
+                            background: isCash ? "#ecfdf5" : "#eef2ff",
+                            color: isCash ? "#047857" : "#4338ca",
+                          }}
+                        >
+                          {isCash ? "💵 Cash" : "🏦 Online"}
+                        </span>
+                        <span style={{ fontSize: "0.76rem", color: "#64748b" }}>
                           {formatDateDisplay(tx.date)}
                         </span>
                       </div>
                       <div
                         style={{
                           fontWeight: 600,
-                          color: "#1e293b",
+                          color: "var(--mb-text, #1e293b)",
                           fontSize: "0.9rem",
                           overflow: "hidden",
                           textOverflow: "ellipsis",
