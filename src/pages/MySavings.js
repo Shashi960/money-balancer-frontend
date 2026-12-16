@@ -57,6 +57,38 @@ const getErrorMessage = (error, fallback = "An unexpected error occurred") => {
   return fallback;
 };
 
+// Local mode fallback so Cash vs Online works immediately even if backend redeploy is pending
+const SAVINGS_MODES_KEY = "mb_savings_tx_modes";
+
+const getSavedTxModes = () => {
+  try {
+    const raw = localStorage.getItem(SAVINGS_MODES_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+};
+
+const setSavedTxMode = (txId, mode) => {
+  if (!txId) return;
+  try {
+    const current = getSavedTxModes();
+    current[txId] = mode === "cash" ? "cash" : "online";
+    localStorage.setItem(SAVINGS_MODES_KEY, JSON.stringify(current));
+  } catch {}
+};
+
+const removeSavedTxMode = (txId) => {
+  if (!txId) return;
+  try {
+    const current = getSavedTxModes();
+    if (txId in current) {
+      delete current[txId];
+      localStorage.setItem(SAVINGS_MODES_KEY, JSON.stringify(current));
+    }
+  } catch {}
+};
+
 export default function MySavings() {
   // Vault lock / auth state (kept in component memory only so navigating away re-locks it)
   const [statusLoading, setStatusLoading] = useState(true);
@@ -156,23 +188,85 @@ export default function MySavings() {
     }
   };
 
-  const applySummaryData = (data) => {
+  const syncPendingModesToServer = async (serverTxs, code) => {
+    const savedModes = getSavedTxModes();
+    const pendingEntries = Object.entries(savedModes);
+    if (pendingEntries.length === 0 || !code) return;
+
+    let syncedAny = false;
+    for (const [txId, wantedMode] of pendingEntries) {
+      const match = (serverTxs || []).find((t) => t.id === txId);
+      if (!match) {
+        removeSavedTxMode(txId);
+        continue;
+      }
+      if ((match.mode || "online").toLowerCase() === wantedMode) {
+        removeSavedTxMode(txId);
+        continue;
+      }
+      try {
+        await axios.patch(`${API}/savings/transactions/${txId}`, {
+          secret_code: code,
+          mode: wantedMode,
+        });
+        removeSavedTxMode(txId);
+        syncedAny = true;
+      } catch {
+        // Keep in localStorage if backend patch fails
+      }
+    }
+    if (syncedAny) {
+      try {
+        const res = await axios.post(`${API}/savings/unlock`, { secret_code: code });
+        applySummaryData(res.data, code);
+      } catch {}
+    }
+  };
+
+  const applySummaryData = (data, codeOverride = "") => {
+    const rawTxs = Array.isArray(data?.transactions) ? data.transactions : [];
     const totalBal = Number(data?.balance) || 0;
-    const cashBal =
-      data?.cash_balance !== undefined && data?.cash_balance !== null
-        ? Number(data.cash_balance) || 0
-        : 0;
-    const onlineBal =
-      data?.online_balance !== undefined && data?.online_balance !== null
-        ? Number(data.online_balance) || 0
-        : totalBal;
-    setBalance(totalBal);
-    setCashBalance(cashBal);
-    setOnlineBalance(onlineBal);
-    setTotalAdded(Number(data?.total_added) || 0);
-    setTotalDeducted(Number(data?.total_deducted) || 0);
-    setTransactions(Array.isArray(data?.transactions) ? data.transactions : []);
-    setGoals(Array.isArray(data?.goals) ? data.goals : []);
+    const hasServerModeSupport =
+      data?.cash_balance !== undefined && data?.cash_balance !== null;
+
+    if (hasServerModeSupport) {
+      setBalance(totalBal);
+      setCashBalance(Number(data.cash_balance) || 0);
+      setOnlineBalance(Number(data.online_balance) || 0);
+      setTotalAdded(Number(data?.total_added) || 0);
+      setTotalDeducted(Number(data?.total_deducted) || 0);
+      setTransactions(rawTxs);
+      setGoals(Array.isArray(data?.goals) ? data.goals : []);
+
+      // Sync any locally cached Cash/Online mode tags up to the newly deployed backend
+      const secret = codeOverride || activeSecretCode;
+      if (secret && Object.keys(getSavedTxModes()).length > 0) {
+        syncPendingModesToServer(rawTxs, secret);
+      }
+    } else {
+      const savedModes = getSavedTxModes();
+      let cashBal = 0;
+      const mergedTxs = rawTxs.map((tx) => {
+        const resolvedMode =
+          savedModes[tx.id] ||
+          ((tx.mode || "online").toLowerCase() === "cash" ? "cash" : "online");
+        const amt = Number(tx.amount) || 0;
+        if (resolvedMode === "cash") {
+          cashBal += tx.tx_type === "deduct" ? -amt : amt;
+        }
+        return { ...tx, mode: resolvedMode };
+      });
+      cashBal = Math.round(cashBal * 100) / 100;
+      const onlineBal = Math.round((totalBal - cashBal) * 100) / 100;
+
+      setBalance(totalBal);
+      setCashBalance(cashBal);
+      setOnlineBalance(onlineBal);
+      setTotalAdded(Number(data?.total_added) || 0);
+      setTotalDeducted(Number(data?.total_deducted) || 0);
+      setTransactions(mergedTxs);
+      setGoals(Array.isArray(data?.goals) ? data.goals : []);
+    }
   };
 
   const handleSetupFirstCode = async (e) => {
@@ -198,7 +292,7 @@ export default function MySavings() {
       setHasSecretCode(true);
       setActiveSecretCode(cleanCode);
       setUnlocked(true);
-      applySummaryData(unlockRes.data);
+      applySummaryData(unlockRes.data, cleanCode);
       setCodeInput("");
       setConfirmCodeInput("");
       toast.success("Secret code created! My Savings vault is now open.");
@@ -225,7 +319,7 @@ export default function MySavings() {
       });
       setActiveSecretCode(cleanCode);
       setUnlocked(true);
-      applySummaryData(res.data);
+      applySummaryData(res.data, cleanCode);
       setCodeInput("");
       toast.success("My Savings unlocked");
     } catch (error) {
@@ -267,7 +361,7 @@ export default function MySavings() {
       setResetAccountPassword("");
       setResetNewCode("");
       setResetConfirmCode("");
-      applySummaryData(unlockRes.data);
+      applySummaryData(unlockRes.data, newCode);
       toast.success("Secret code reset and My Savings unlocked!");
     } catch (error) {
       toast.error(getErrorMessage(error, "Failed to reset secret code"));
@@ -372,6 +466,7 @@ export default function MySavings() {
     }
 
     setTxSubmitting(true);
+    const prevIds = new Set(transactions.map((t) => t.id));
     try {
       const res = await axios.post(`${API}/savings/transactions`, {
         secret_code: activeSecretCode,
@@ -382,6 +477,13 @@ export default function MySavings() {
         notes: notesInput.trim(),
         goal_id: selectedGoalId || null,
       });
+
+      const returnedTxs = Array.isArray(res.data?.transactions) ? res.data.transactions : [];
+      const createdTx = returnedTxs.find((t) => !prevIds.has(t.id));
+      if (createdTx && res.data?.cash_balance === undefined) {
+        setSavedTxMode(createdTx.id, txMode);
+      }
+
       applySummaryData(res.data);
       toast.success(
         txType === "add"
@@ -407,6 +509,7 @@ export default function MySavings() {
       const res = await axios.delete(`${API}/savings/transactions/${txId}`, {
         headers: { "X-Savings-Code": activeSecretCode },
       });
+      removeSavedTxMode(txId);
       applySummaryData(res.data);
       toast.success("Savings entry deleted and balance updated");
     } catch (error) {
@@ -443,18 +546,76 @@ export default function MySavings() {
       return;
     }
 
+    const targetMode = editTxData.mode === "cash" ? "cash" : "online";
     setEditTxSubmitting(true);
     try {
-      const res = await axios.patch(`${API}/savings/transactions/${editingTx.id}`, {
-        secret_code: activeSecretCode,
-        tx_type: editTxData.tx_type,
-        mode: editTxData.mode || "online",
-        amount: finalAmt,
-        date: editTxData.date,
-        notes: editTxData.notes.trim(),
-        goal_id: editTxData.goal_id || null,
-      });
-      applySummaryData(res.data);
+      let summaryPayload = null;
+      try {
+        const res = await axios.patch(`${API}/savings/transactions/${editingTx.id}`, {
+          secret_code: activeSecretCode,
+          tx_type: editTxData.tx_type,
+          mode: targetMode,
+          amount: finalAmt,
+          date: editTxData.date,
+          notes: editTxData.notes.trim(),
+          goal_id: editTxData.goal_id || null,
+        });
+        summaryPayload = res.data;
+        removeSavedTxMode(editingTx.id);
+      } catch (apiError) {
+        const status = apiError.response?.status;
+        if (status === 405 || status === 404) {
+          // Fallback for older backend without PATCH: delete old entry, then create updated entry (with rollback safety)
+          const prevIds = new Set(transactions.filter((t) => t.id !== editingTx.id).map((t) => t.id));
+          await axios.delete(`${API}/savings/transactions/${editingTx.id}`, {
+            headers: { "X-Savings-Code": activeSecretCode },
+          });
+          removeSavedTxMode(editingTx.id);
+
+          try {
+            const createRes = await axios.post(`${API}/savings/transactions`, {
+              secret_code: activeSecretCode,
+              tx_type: editTxData.tx_type,
+              mode: targetMode,
+              amount: finalAmt,
+              date: editTxData.date,
+              notes: editTxData.notes.trim(),
+              goal_id: editTxData.goal_id || null,
+            });
+            summaryPayload = createRes.data;
+            const returnedTxs = Array.isArray(summaryPayload?.transactions)
+              ? summaryPayload.transactions
+              : [];
+            const newTx = returnedTxs.find((t) => !prevIds.has(t.id));
+            if (newTx && summaryPayload?.cash_balance === undefined) {
+              setSavedTxMode(newTx.id, targetMode);
+            }
+          } catch (recreateErr) {
+            // Rollback original entry if replacement failed
+            try {
+              const rbRes = await axios.post(`${API}/savings/transactions`, {
+                secret_code: activeSecretCode,
+                tx_type: editingTx.tx_type || "add",
+                mode: editingTx.mode || "online",
+                amount: Number(editingTx.amount),
+                date: editingTx.date || getLocalToday(),
+                notes: editingTx.notes || "",
+              });
+              const rbTxs = Array.isArray(rbRes.data?.transactions) ? rbRes.data.transactions : [];
+              const rbTx = rbTxs.find((t) => !prevIds.has(t.id));
+              if (rbTx) setSavedTxMode(rbTx.id, editingTx.mode || "online");
+              applySummaryData(rbRes.data);
+            } catch {}
+            throw recreateErr;
+          }
+        } else {
+          throw apiError;
+        }
+      }
+
+      if (summaryPayload) {
+        applySummaryData(summaryPayload);
+      }
       setOpenEditTxDialog(false);
       setEditingTx(null);
       toast.success("Savings entry updated!");
@@ -519,7 +680,11 @@ export default function MySavings() {
       setOpenGoalDialog(false);
     } catch (error) {
       console.error("Error saving goal:", error);
-      toast.error(getErrorMessage(error, "Failed to save goal"));
+      if (error.response?.status === 404) {
+        toast.error("Savings Goals require Render backend redeploy (Manual Deploy → Deploy latest commit).");
+      } else {
+        toast.error(getErrorMessage(error, "Failed to save goal"));
+      }
     } finally {
       setGoalSubmitting(false);
     }
