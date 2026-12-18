@@ -73,6 +73,7 @@ export default function Dashboard() {
   const [smsInputText, setSmsInputText] = useState("");
   const [allCategories, setAllCategories] = useState(getAllCategories());
   const [loading, setLoading] = useState(true);
+  const [fetchError, setFetchError] = useState(false);
 
   useEffect(() => {
     fetchData();
@@ -94,6 +95,7 @@ export default function Dashboard() {
   }, []);
 
   const fetchData = async () => {
+    setFetchError(false);
     try {
       const from35DaysAgo = getPastDateStr(35);
       const todayStr = getLocalToday();
@@ -113,6 +115,7 @@ export default function Dashboard() {
       setPendingSms([...localSms, ...serverSms]);
     } catch (error) {
       console.error("Error fetching data:", error);
+      setFetchError(true);
     } finally {
       setLoading(false);
     }
@@ -261,7 +264,40 @@ export default function Dashboard() {
     );
   }
 
-  if (!summary) return null;
+  if (!summary || fetchError) {
+    return (
+      <div className="page-container" data-testid="dashboard-error">
+        <div className="card" style={{ maxWidth: "460px", margin: "3rem auto", textAlign: "center", padding: "2rem" }}>
+          <AlertCircle size={40} style={{ color: "#f59e0b", margin: "0 auto 0.75rem" }} />
+          <h2 className="page-title" style={{ fontSize: "1.35rem" }}>
+            Server Reconnecting
+          </h2>
+          <p className="page-subtitle" style={{ marginBottom: "1.25rem", lineHeight: 1.5 }}>
+            Could not reach the backend server right now (it may be waking up or rate-limited). Your saved data is safe.
+          </p>
+          <div style={{ display: "flex", gap: "0.75rem", justifyContent: "center", flexWrap: "wrap" }}>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => {
+                setLoading(true);
+                fetchData();
+              }}
+            >
+              Retry Connection
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => navigate("/add-expense")}
+            >
+              <Plus size={16} /> Add Expense
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   // Compute local today total as fallback if UTC on server differed
   const localTodayTotal =

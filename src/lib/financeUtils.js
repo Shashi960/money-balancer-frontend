@@ -200,8 +200,14 @@ export function unmarkNoSpendDay(dateStr) {
   return updated;
 }
 
-export async function syncNoSpendDaysFromServer(apiBase) {
+let _lastNoSpendSyncAt = 0;
+
+export async function syncNoSpendDaysFromServer(apiBase, force = false) {
   const localDays = getNoSpendDays();
+  const now = Date.now();
+  if (!force && now - _lastNoSpendSyncAt < 15000) {
+    return localDays;
+  }
   try {
     const res = await axios.get(`${apiBase}/no-spend-days`);
     const serverDays = Array.isArray(res.data) ? res.data : [];
@@ -223,6 +229,7 @@ export async function syncNoSpendDaysFromServer(apiBase) {
     }
 
     const cleanMerged = Array.from(new Set(merged)).sort().slice(-60);
+    _lastNoSpendSyncAt = Date.now();
     localStorage.setItem(NO_SPEND_KEY, JSON.stringify(cleanMerged));
     window.dispatchEvent(new Event("mb-nospend-updated"));
     return cleanMerged;
@@ -718,11 +725,45 @@ export function getCategoryMeta(categoryName) {
   };
 }
 
-export async function fetchAndSyncCustomCategories(apiBase) {
+let _lastCatsSyncAt = 0;
+
+export async function fetchAndSyncCustomCategories(apiBase, force = false) {
+  const now = Date.now();
+  const localCats = getStoredCustomCategories();
+  if (!force && now - _lastCatsSyncAt < 15000) {
+    return getAllCategories();
+  }
   try {
     const res = await axios.get(`${apiBase}/categories`);
     if (Array.isArray(res.data)) {
-      saveStoredCustomCategories(res.data);
+      const serverCats = [...res.data];
+      const serverNames = new Set(
+        serverCats.map((c) => String(c.name || "").trim().toLowerCase())
+      );
+
+      // Migrate any local-only custom categories up to the backend so mobile devices see them
+      const localOnly = localCats.filter(
+        (c) => c.name && !serverNames.has(String(c.name).trim().toLowerCase())
+      );
+      for (const lc of localOnly) {
+        try {
+          const postRes = await axios.post(`${apiBase}/categories`, {
+            name: lc.name,
+            emoji: lc.emoji || "🏷️",
+            color: lc.color || "#667eea",
+          });
+          if (postRes.data && postRes.data.id) {
+            serverCats.push(postRes.data);
+            serverNames.add(String(postRes.data.name).trim().toLowerCase());
+          }
+        } catch {
+          // Keep locally if upload fails
+          serverCats.push(lc);
+        }
+      }
+
+      _lastCatsSyncAt = Date.now();
+      saveStoredCustomCategories(serverCats);
     }
   } catch {
     // Use cached custom categories if offline or backend update pending
