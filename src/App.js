@@ -15,6 +15,7 @@ import Expenses from "@/pages/Expenses";
 import MonthlyReport from "@/pages/MonthlyReport";
 import Debts from "@/pages/Debts";
 import MySavings from "@/pages/MySavings";
+import Notes from "@/pages/Notes";
 import Settings from "@/pages/Settings";
 import Login from "@/pages/Login";
 import ErrorBoundary from "@/components/ErrorBoundary";
@@ -28,6 +29,7 @@ import {
   Calendar,
   HandCoins,
   PiggyBank,
+  FileText,
   Settings as SettingsIcon,
   LogOut,
   Moon,
@@ -51,6 +53,7 @@ const navItems = [
   { path: "/expenses", icon: Receipt, label: "Expenses", mobileLabel: "History" },
   { path: "/debts", icon: HandCoins, label: "Debts", mobileLabel: "Debts" },
   { path: "/savings", icon: PiggyBank, label: "My Savings", mobileLabel: "Savings" },
+  { path: "/notes", icon: FileText, label: "Notes", mobileLabel: "Notes" },
   { path: "/settings", icon: SettingsIcon, label: "Settings", mobileLabel: "Settings" },
 ];
 
@@ -272,6 +275,7 @@ function App() {
                 <Route path="/expenses" element={<Expenses />} />
                 <Route path="/debts" element={<Debts />} />
                 <Route path="/savings" element={<MySavings />} />
+                <Route path="/notes" element={<Notes />} />
                 <Route path="/settings" element={<Settings />} />
               </Routes>
             </ErrorBoundary>
