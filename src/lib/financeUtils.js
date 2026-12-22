@@ -827,4 +827,42 @@ export async function deleteCustomCategorySynced(apiBase, categoryId) {
   return getAllCategories();
 }
 
+// ---------- User Session Isolation for Browser Caches ----------
+const ACTIVE_USER_KEY = "mb_active_user";
+
+export function clearUserSessionCaches(nextUsername = "") {
+  try {
+    const prevUser = (localStorage.getItem(ACTIVE_USER_KEY) || "").trim().toLowerCase();
+    const nextUser = String(nextUsername || "").trim().toLowerCase();
+
+    // Always clear server-backed caches & sync cooldowns so data never bleeds between sessions
+    localStorage.removeItem(NO_SPEND_KEY);
+    localStorage.removeItem(CUSTOM_CATEGORIES_KEY);
+    localStorage.removeItem(LOCAL_SMS_KEY);
+    localStorage.removeItem(LAST_NOTIFIED_KEY);
+    localStorage.removeItem("mb_notes_cache");
+    _lastNoSpendSyncAt = 0;
+    _lastCatsSyncAt = 0;
+
+    // If switching to a different account (or registering a brand new user), clear local fallback caches too
+    if (nextUser && prevUser !== nextUser) {
+      localStorage.removeItem("mb_savings_tx_modes");
+      const keysToRemove = [];
+      for (let i = 0; i < localStorage.length; i += 1) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith("debt_payments_")) {
+          keysToRemove.push(k);
+        }
+      }
+      keysToRemove.forEach((k) => localStorage.removeItem(k));
+    }
+
+    if (nextUser) {
+      localStorage.setItem(ACTIVE_USER_KEY, nextUser);
+    }
+  } catch (e) {
+    console.error("Failed clearing session caches:", e);
+  }
+}
+
 

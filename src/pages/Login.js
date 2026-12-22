@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { Wallet, LogIn, UserPlus, AlertCircle, Eye, EyeOff } from "lucide-react";
 import axios from "axios";
 import { toast } from "sonner";
+import { clearUserSessionCaches } from "@/lib/financeUtils";
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
 const API = `${BACKEND_URL}/api`;
@@ -79,6 +80,7 @@ export default function Login({ onLogin }) {
           headers: { "Content-Type": "application/x-www-form-urlencoded" },
         });
 
+        clearUserSessionCaches(cleanIdentifier);
         localStorage.setItem("token", loginRes.data.access_token);
         onLogin(loginRes.data.access_token);
       } else {
@@ -90,6 +92,7 @@ export default function Login({ onLogin }) {
           headers: { "Content-Type": "application/x-www-form-urlencoded" },
         });
 
+        clearUserSessionCaches(cleanIdentifier);
         localStorage.setItem("token", loginRes.data.access_token);
         onLogin(loginRes.data.access_token);
         toast.success("Logged in successfully!");

@@ -42,6 +42,7 @@ import {
   getLastNotifiedDate,
   setLastNotifiedDate,
   triggerExpenseNotification,
+  clearUserSessionCaches,
 } from "@/lib/financeUtils";
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
@@ -249,6 +250,7 @@ function App() {
 
   const handleLogout = () => {
     localStorage.removeItem("token");
+    clearUserSessionCaches("");
     setToken(null);
   };
 
