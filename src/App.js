@@ -255,7 +255,9 @@ function App() {
   if (!token) {
     return (
       <ThemeProvider attribute="class" defaultTheme="light" enableSystem={false} storageKey="mb_theme">
-        <Login onLogin={setToken} />
+        <ErrorBoundary>
+          <Login onLogin={setToken} />
+        </ErrorBoundary>
         <Toaster />
       </ThemeProvider>
     );
